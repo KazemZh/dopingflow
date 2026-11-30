@@ -749,3 +749,15 @@ cached in the correction output. Formation-energy oxide inputs are separate.
 The example Sb2O3_senarmontite.POSCAR comes from Svensson's cubic structure
 (ICSD 1944), AFLOW prototype A3B2_cF80_227_f_e-002. It supplies only an Sb(III)
 candidate. For Sb(V), match the measured composition and polymorph explicitly.
+
+Directory phase matching and curated MP IDs
+-------------------------------------------
+
+For directory calibration, the experimental dataset's reported phase is matched
+against each supplied structure. A curated ``likely_mpid`` is retained as an
+identity constraint only when the MP structure itself agrees with the reported
+phase and matches the supplied geometry. This matters for the Kingsbury Sb
+entries, whose current mappings associate cubic phase labels with orthorhombic
+Sb2O3 and monoclinic Sb2O5 MP structures. In these cases the workflow warns,
+ignores the inconsistent MP identifier, and uses a supplied structure only when
+it matches the experimental phase label.

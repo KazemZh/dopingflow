@@ -1063,3 +1063,6 @@ the composition-based method. Set `[energy_correction].calibration_dir` to the
 folder containing phase-matched POSCAR or CIF files. `corrections-fit` relaxes
 them with the doped structures' `[relax]` settings. See the
 [calibration guide](docs/source/methods/energy_corrections.rst).
+The directory matcher checks the dataset phase against each POSCAR/CIF. It
+ignores a curated MP ID when that ID's structure conflicts with the dataset phase
+or the supplied geometry, and records a warning.

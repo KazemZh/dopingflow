@@ -400,24 +400,50 @@ def _directory_records(config, experimental, output_dir):
                      ("Sb2O3", "valentinite"): "Pccn"}.get((formula, record.phase.lower()), record.phase)
             if not phase_matches_structure(label, structure):
                 continue
+
+            # Kingsbury's likely_mpid mapping can contradict its own phaseinfo.
+            # Keep the experimentally declared phase as the primary criterion.
+            # Retain the MP identifier only when its structure verifies both
+            # the declared phase and the supplied calibration geometry.
+            verified_mpid = ""
             if record.likely_mpid:
                 endpoint = config.optimade_base_url.rstrip("/")
                 if not endpoint.endswith("/structures"):
                     endpoint += "/structures"
-                geometry = fetch_optimade_structure(record.likely_mpid, formula,
-                    output_dir / "phase_structures", base_url=endpoint)
-                if not matcher.fit(structure, _read_poscar(geometry.structure_path)):
-                    continue
-            matches.append(record)
+                try:
+                    geometry = fetch_optimade_structure(
+                        record.likely_mpid, formula,
+                        output_dir / "phase_structures", base_url=endpoint,
+                    )
+                    mp_structure = _read_poscar(geometry.structure_path)
+                    if (phase_matches_structure(label, mp_structure)
+                            and matcher.fit(structure, mp_structure)):
+                        verified_mpid = record.likely_mpid
+                    else:
+                        log.warning(
+                            "Ignoring Kingsbury likely_mpid=%s for %s because it "
+                            "does not match the dataset phase %r and supplied structure %s",
+                            record.likely_mpid, formula, record.phase, path.name,
+                        )
+                except Exception as exc:
+                    log.warning(
+                        "Could not verify Kingsbury likely_mpid=%s for %s (%s). "
+                        "Using the supplied structure after its phase check.",
+                        record.likely_mpid, formula, exc,
+                    )
+            matches.append((record, verified_mpid))
         if len(matches) != 1:
             rejected.append({"formula": formula, "reason": f"{path.name}: {len(matches)} experimental phase matches"})
             continue
-        key = (formula, matches[0].phase, matches[0].likely_mpid)
+        record, verified_mpid = matches[0]
+        key = (formula, record.phase, path.name)
         if key in used:
             raise ValueError(f"Multiple calibration structures match {key} in {config.calibration_dir}")
         used.add(key)
-        row = _automatic_manifest_record(matches[0], path, {})
-        row.update(selection_source="phase_resolved_directory", oxide_type="")
+        row = _automatic_manifest_record(record, path, {})
+        row["structure_id"] = verified_mpid
+        row["selection_source"] = "phase_resolved_directory"
+        row["oxide_type"] = ""
         selected.append(row)
     return selected, rejected
 
