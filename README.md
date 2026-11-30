@@ -179,13 +179,17 @@ enabled = true
 model_family = "cce"
 cce_states = ["Sn4+", "Sb3+", "Sb5+"]
 experimental_source = "kingsbury"
-calibration_selection = "references"
+calibration_selection = "directory"
+calibration_dir = "calibration_structures"
 ```
 
-The CCE default reuses converged host and oxide energies from `refs-build`.
-Select `manifest` for an explicit calibration list. Include phase-matched binary oxide references for the listed states (for this
-example, SnO₂, Sb₂O₃, and Sb₂O₅). Include states needed by competing phases,
-such as Sn²⁺ if SnO enters the hull. Run `refs-build`, `corrections-fit`,
+Directory mode relaxes phase-matched structures with the active `[relax]` backend
+and settings. The directory is separate from formation-energy oxide references.
+Use the same backend/model/task in `[references]` for the elemental energies.
+Select `manifest` for an explicit calibration table or `phase_resolved` to
+discover eligible structures. The same directory selection is available for
+the existing composition-based correction. Include states needed by competing phases, such
+as Sn²⁺ if SnO enters the hull. Run `refs-build`, `corrections-fit`,
 `formation`, `collect`, and `phase-diagram` with the same input file.
 The fit report records the additive correction in eV per nearest-neighbor
 cation–O bond for the selected backend. Raw and corrected energies are reported
