@@ -312,9 +312,15 @@ def _phase_matches(calculated: Mapping[str, Any], experimental: ExperimentalReco
         )
         if exp_key != source_key:
             return False
-    # When the curated record provides a structure identifier, require the
-    # manifest to identify that exact calculated polymorph as well.
+    # Directory mode already verifies the structure against the reported
+    # phase. A conflicting likely_mpid is intentionally blanked there, so it
+    # must not veto that phase-verified directory structure here.
     if experimental.likely_mpid:
+        if (
+            calculated.get("selection_source") == "phase_resolved_directory"
+            and not structure_id
+        ):
+            return True
         return structure_id == experimental.likely_mpid.strip().lower()
     return True
 
