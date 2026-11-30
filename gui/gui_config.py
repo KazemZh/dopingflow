@@ -279,6 +279,7 @@ DEFAULTS = {
         "cce_states": [],
         "m1_elements": "workflow",
         "calibration_selection": "manifest",
+        "calibration_dir": "calibration_structures",
         "auto_fetch_phase_structures": False,
         "optimade_base_url": "https://optimade.materialsproject.org/v1",
         "min_element_compounds": 3,
