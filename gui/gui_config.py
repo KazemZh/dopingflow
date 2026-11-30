@@ -121,7 +121,7 @@ CHOICES = {
         "custom",
     ],
     "energy_correction.model_family": ["manual", "m0", "m1", "auto", "cce"],
-    "energy_correction.calibration_selection": ["manifest", "phase_resolved"],
+    "energy_correction.calibration_selection": ["directory", "manifest", "phase_resolved"],
     "vacancies.parent_source": ["selected_candidates", "directory"],
     "vacancies.search_method": ["enumeration", "monte-carlo"],
     "vacancies.count_mode": ["all_reachable", "nominal"],

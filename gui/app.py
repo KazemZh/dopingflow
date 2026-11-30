@@ -2300,7 +2300,7 @@ if tab == "Input Builder":
                 saved = cfg_raw.get("energy_correction", {})
                 if current_method != "cce" or ("calibration_selection" not in saved and
                         "cce_reference_selection" not in st.session_state):
-                    current_selection = "references"
+                    current_selection = "directory"
             if current_selection not in selection_choices:
                 current_selection = "manifest"
             correction["calibration_selection"] = st.selectbox(
@@ -2315,7 +2315,11 @@ if tab == "Input Builder":
                 ),
             )
 
-            if correction["calibration_selection"] != "references":
+            if correction["calibration_selection"] == "directory":
+                correction["calibration_dir"] = st.text_input("Calibration structure directory",
+                    value=correction.get("calibration_dir", "calibration_structures"),
+                    help="POSCAR, VASP or CIF files relaxed with the doped structures’ settings.")
+            elif correction["calibration_selection"] != "references":
                 correction["calibration_manifest"] = st.text_input(
                     "Calibration manifest",
                     value=str(

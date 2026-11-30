@@ -336,6 +336,8 @@ def _relax_structure_and_energy(struct, cfg: RefConfig):
         optimizer_name=cfg.optimizer,
         fmax=cfg.fmax,
         max_steps=cfg.max_steps,
+        **({"relax_mode": cfg.relax_mode, "cell_filter": cfg.cell_filter}
+           if hasattr(cfg, "relax_mode") else {}),
     )
 
 

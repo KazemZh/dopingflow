@@ -38,6 +38,7 @@ from dopingflow.corrections import (
     METADATA_FILENAME,
     MODEL_SELECTION_POLICY_VERSION,
     MODEL_SELECTION_FILENAME,
+    calibration_files,
     CorrectionConfig,
     ExperimentalRecord,
     backend_signature_from_reference,
@@ -380,6 +381,45 @@ def _automatic_manifest_record(
         "selection_source": "phase_resolved_optimade",
         "expansion_provenance": dict(provenance),
     }
+
+
+def _directory_records(config, experimental, output_dir):
+    from pymatgen.analysis.structure_matcher import StructureMatcher
+    from dopingflow.phase_structure_fallback import phase_matches_structure
+
+    selected, rejected, used = [], [], set()
+    matcher = StructureMatcher(ltol=0.1, stol=0.2, angle_tol=5, attempt_supercell=True)
+    for path in calibration_files(config.calibration_dir):
+        structure = _read_poscar(path)
+        formula = structure.composition.reduced_formula
+        matches = []
+        for record in experimental:
+            if record.reduced_formula != formula:
+                continue
+            label = {("SnO2", "rutile"): "P4_2/mnm", ("Sb2O3", "senarmontite"): "Fd-3m",
+                     ("Sb2O3", "valentinite"): "Pccn"}.get((formula, record.phase.lower()), record.phase)
+            if not phase_matches_structure(label, structure):
+                continue
+            if record.likely_mpid:
+                endpoint = config.optimade_base_url.rstrip("/")
+                if not endpoint.endswith("/structures"):
+                    endpoint += "/structures"
+                geometry = fetch_optimade_structure(record.likely_mpid, formula,
+                    output_dir / "phase_structures", base_url=endpoint)
+                if not matcher.fit(structure, _read_poscar(geometry.structure_path)):
+                    continue
+            matches.append(record)
+        if len(matches) != 1:
+            rejected.append({"formula": formula, "reason": f"{path.name}: {len(matches)} experimental phase matches"})
+            continue
+        key = (formula, matches[0].phase, matches[0].likely_mpid)
+        if key in used:
+            raise ValueError(f"Multiple calibration structures match {key} in {config.calibration_dir}")
+        used.add(key)
+        row = _automatic_manifest_record(matches[0], path, {})
+        row.update(selection_source="phase_resolved_directory", oxide_type="")
+        selected.append(row)
+    return selected, rejected
 
 
 def _materialize_phase_resolved_candidates(
@@ -982,7 +1022,9 @@ def run_corrections_fit(
     output_dir.mkdir(parents=True, exist_ok=True)
     experimental = load_experimental_dataset(config)
     rejected = []
-    if config.calibration_selection == "references":
+    if config.calibration_selection == "directory":
+        manifest_records, rejected = _directory_records(config, experimental, output_dir)
+    elif config.calibration_selection == "references":
         manifest_records, rejected = select_references(
             reference_data, experimental, config, relaxation_signature, output_dir)
     else:
@@ -1005,6 +1047,16 @@ def run_corrections_fit(
         reference_data,
         relaxation_signature,
     )
+    if config.calibration_selection == "directory":
+        from dopingflow.relax import _parse_relax_config
+
+        candidate = _parse_relax_config(dict(raw_cfg), root)
+        for field in ("backend", "model", "task"):
+            if getattr(candidate, field) != getattr(ref_config, field):
+                raise ValueError(f"[references] and [relax] must use the same {field} for elemental energies")
+        ref_config = candidate
+        relaxation_signature = _relaxation_signature(candidate, root=root)
+        relaxation_signature.update(relax_mode=candidate.relax_mode, cell_filter=candidate.cell_filter)
     activation_input_hash = correction_activation_hash(config, root)
 
     cache_path = output_dir / CALCULATION_CACHE_FILENAME
@@ -1158,8 +1210,8 @@ def run_corrections_fit(
         prepared.append((calculated, experimental_record, match_note))
 
     if not prepared:
-        require_coverage(config, experimental, [], rejected)
         _write_json(output_dir / REJECTED_FILENAME, rejected)
+        require_coverage(config, experimental, [], rejected)
         raise ValueError("No calibration records passed formula, phase, and quality filters")
 
     provisional: list[dict[str, Any]] = []

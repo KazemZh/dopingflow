@@ -1055,3 +1055,11 @@ execution, and result plots.
 
 See `examples/leaching/input_snippet.toml` and
 `docs/source/methods/leaching.rst` for the model assumptions and configuration.
+
+### Separate calibration structures
+
+In Input Builder → Energy correction, choose **directory** for either CCE or
+the composition-based method. Set `[energy_correction].calibration_dir` to the
+folder containing phase-matched POSCAR or CIF files. `corrections-fit` relaxes
+them with the doped structures' `[relax]` settings. See the
+[calibration guide](docs/source/methods/energy_corrections.rst).

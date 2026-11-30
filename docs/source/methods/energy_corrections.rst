@@ -720,3 +720,32 @@ Reference
 A. Wang, R. Kingsbury, M. McDermott, M. Horton, A. Jain, S. P. Ong,
 S. Dwaraknath, and K. A. Persson, *A framework for quantifying uncertainty in
 DFT energy corrections*, Scientific Reports **11**, 15496 (2021).
+
+Dedicated calibration structures
+--------------------------------
+
+For CCE and composition-based fits, select **directory** under Energy correction
+in Input Builder and enter a directory relative to the input TOML. For example::
+
+    [energy_correction]
+    enabled = true
+    model_family = "cce"
+    cce_states = ["Sn4+", "Sb3+", "Sb5+"]
+    experimental_source = "kingsbury"
+    calibration_selection = "directory"
+    calibration_dir = "calibration_structures"
+
+Place one POSCAR, .POSCAR, .vasp or .cif file per measured phase directly in the
+directory. Filenames may include polymorph names. The fit reads the composition
+and symmetry and checks the geometry against the curated MP structure when
+the measurement supplies an MP ID. Provide sufficient independent measurements
+for the requested fit. For M0/M1 use the usual composition model settings.
+Run refs-build for elemental energies, then corrections-fit. Calibration
+structures use the doped candidates' [relax] backend, model, task, optimizer,
+force tolerance, step limit and cell settings. The elemental references must
+use the same potential. Relaxed calibration structures and their energies are
+cached in the correction output. Formation-energy oxide inputs are separate.
+
+The example Sb2O3_senarmontite.POSCAR comes from Svensson's cubic structure
+(ICSD 1944), AFLOW prototype A3B2_cF80_227_f_e-002. It supplies only an Sb(III)
+candidate. For Sb(V), match the measured composition and polymorph explicitly.

@@ -25,7 +25,7 @@ def _state_formulas(term, experimental):
 
 def require_coverage(config, experimental, accepted, rejected):
     """Report all unsupported states after phase and quality filtering."""
-    if config.calibration_selection != "references":
+    if config.model_family != "cce" or config.calibration_selection not in {"directory", "references"}:
         return
     matrix = np.array([item["vector"] for item in accepted])
     gaps = []
@@ -37,6 +37,8 @@ def require_coverage(config, experimental, accepted, rejected):
             details = [f"{r['formula']} ({r['reason']})" for r in rejected if r["formula"] in formulas]
             message = ("Check the measured phase and add a matching structure under [references], "
                        "then rerun refs-build and corrections-fit. Candidates: " + ", ".join(formulas))
+            if config.calibration_selection == "directory":
+                message = f"Add a phase-matched structure to {config.calibration_dir} and rerun corrections-fit. Candidates: " + ", ".join(formulas)
             if details:
                 message += ". Details: " + ", ".join(details)
         else:

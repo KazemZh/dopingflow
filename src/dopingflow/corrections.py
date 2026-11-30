@@ -125,6 +125,9 @@ class CorrectionConfig:
     max_condition_number: float
     poor_fit_rmse_warning_eV_per_atom: float
 
+    calibration_dir: Path | None = None
+    calibration_relax_settings: Mapping[str, Any] | None = None
+
     @property
     def uses_model_selection(self) -> bool:
         return self.model_family in {"m0", "m1", "auto"}
@@ -457,9 +460,9 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
     ).strip().lower()
     if calibration_selection == "references" and model_family != "cce":
         raise ValueError("Reference reuse is available for CCE")
-    if calibration_selection not in {"references", "manifest", "phase_resolved"}:
+    if calibration_selection not in {"directory", "references", "manifest", "phase_resolved"}:
         raise ValueError(
-            "[energy_correction].calibration_selection must be references, manifest or phase_resolved"
+            "[energy_correction].calibration_selection must be directory, references, manifest or phase_resolved"
         )
     auto_fetch_phase_structures = bool(raw.get("auto_fetch_phase_structures", False))
     if auto_fetch_phase_structures and calibration_selection != "phase_resolved":
@@ -553,6 +556,8 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
         target_elements=target_elements,
         m1_elements=m1_elements,
         calibration_selection=calibration_selection,
+        calibration_dir=_resolve_optional_path(root, raw.get("calibration_dir") or "calibration_structures"),
+        calibration_relax_settings=dict(raw_cfg.get("relax") or {}),
         auto_fetch_phase_structures=auto_fetch_phase_structures,
         optimade_base_url=optimade_base_url,
         min_element_compounds=min_element_compounds,
@@ -966,6 +971,13 @@ def model_path(root: Path, signature: Mapping[str, Any]) -> Path:
     return model_directory(root, signature) / MODEL_FILENAME
 
 
+def calibration_files(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Missing energy correction calibration directory: {directory}")
+    return sorted(p for p in directory.iterdir() if p.is_file() and (
+        p.name.upper() == "POSCAR" or p.suffix.lower() in {".poscar", ".vasp", ".cif"}))
+
+
 def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
     """Fingerprint lightweight calibration inputs that require a refit."""
 
@@ -982,7 +994,7 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
 
     manifest = config.calibration_manifest
     manifest_structures: list[dict[str, str | None]] = []
-    if config.calibration_selection != "references" and manifest.exists():
+    if config.calibration_selection not in {"directory", "references"} and manifest.exists():
         with manifest.open(newline="", encoding="utf-8-sig") as handle:
             for row in csv.DictReader(handle):
                 value = str(
@@ -1014,7 +1026,7 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
                 else None
             ),
             "calibration_manifest": str(manifest),
-            "calibration_manifest_sha256": file_hash(manifest) if config.calibration_selection != "references" else None,
+            "calibration_manifest_sha256": file_hash(manifest) if config.calibration_selection not in {"directory", "references"} else None,
             "manifest_structures": manifest_structures,
             "correction_terms": config.correction_terms,
             "allow_element_terms": config.allow_element_terms,
@@ -1033,7 +1045,12 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
                 config.poor_fit_rmse_warning_eV_per_atom
             ),
         }
-    if config.calibration_selection == "references":
+    if config.calibration_selection == "directory":
+        directory = config.calibration_dir
+        payload["calibration_directory"] = str(directory)
+        payload["directory_files"] = [(p.name, file_hash(p)) for p in calibration_files(directory)]
+        payload["relax"] = config.calibration_relax_settings
+    if config.calibration_selection in {"directory", "references"}:
         payload["reference_energies_sha256"] = file_hash(root / "reference_structures/reference_energies.json")
     if config.model_family == "cce":
         payload["cce_features"] = cce.FEATURE_SIGNATURE

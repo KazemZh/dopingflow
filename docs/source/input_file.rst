@@ -2095,3 +2095,8 @@ Design Principles
 - Each stage can be skipped independently.
 - Each stage writes metadata for full reproducibility.
 - The relaxed host supercell is constructed once and reused.
+
+For either energy correction method, set
+``[energy_correction].calibration_selection = "directory"`` and
+``calibration_dir = "calibration_structures"`` to relax dedicated phase
+structures with the doped candidates' settings.
