@@ -2287,10 +2287,10 @@ if tab == "Input Builder":
                     ),
                 )
 
-            selection_choices = CHOICES.get(
-                "energy_correction.calibration_selection",
-                ["directory", "manifest", "phase_resolved"],
-            )
+            # Keep the canonical choices here instead of relying on the imported
+            # CHOICES mapping: Streamlit can retain an older gui_config module after
+            # hot reload, which otherwise omits the newly added directory option.
+            selection_choices = ["directory", "manifest", "phase_resolved"]
             selection_key = (
                 "cce_reference_selection"
                 if correction_method == "cce"
