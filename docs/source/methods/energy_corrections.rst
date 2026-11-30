@@ -6,7 +6,7 @@ Purpose and scope
 
 ``dopingflow`` can optionally fit systematic energy corrections using measured
 solid-state formation enthalpies and total energies evaluated with the same ML
-backend used by the workflow.  The implementation follows the simultaneous,
+backend used by the workflow.  The composition-based option follows the simultaneous,
 uncertainty-weighted linear framework described by Wang, Kingsbury *et al.*,
 ``A framework for quantifying uncertainty in DFT energy corrections``.
 
@@ -24,6 +24,54 @@ When enabled, the data flow is::
        -> a second, independently rebuilt corrected phase diagram
 
 Raw energies and raw hull results are always retained.
+
+Coordination-corrected enthalpies for oxides
+--------------------------------------------
+
+Select ``model_family = "cce"`` and enter ``cce_states``, for example
+``["Sn4+", "Sb3+", "Sb5+"]``. Fit against phase-matched binary oxides with
+the same backend and elemental energy references used by the bulk workflow.
+Manifest and phase-resolved calibration both use the existing experimental,
+convergence, phase and provenance filters.
+
+For a single binary reference with one cation state, Dopingflow stores the
+additive coefficient :math:`b` (eV/bond). For a target structure it applies
+
+.. math::
+
+   b_{M^{q+}-O} =
+   \frac{\Delta H^\circ_{f,\mathrm{exp}}(298\,\mathrm K)
+         - \Delta E_{f,\mathrm{backend}}}{N_{M^{q+}-O}},
+   \qquad
+   C(S) = \sum_{M,q} N_{M^{q+}-O}(S)\, b_{M^{q+}-O}.
+
+Use the same formula-unit basis for the numerator and bond count. For example,
+a calculated MgO formation energy of −6.0 eV and a measured enthalpy of
+−6.6 eV per formula unit with six Mg–O bonds give −0.10 eV/bond. A
+four-coordinate MgO polymorph receives −0.40 eV per formula unit. This
+additive sign convention is equivalent to subtracting the correction in
+Eqs. 8–9 of `Friedrich et al. (2019) <https://doi.org/10.1038/s41524-019-0192-1>`_.
+
+Dopingflow counts periodic oxygen neighbors around each cation out to its
+shortest oxygen distance plus 0.5 Å. It uses explicit site valences when
+present. For undecorated binary ordinary oxides it uses O²⁻ charge balance
+when this yields an integer cation valence and the calibrated states do not
+bracket that valence, assuming a uniform cation state.
+For other structures it uses pymatgen bond-valence assignment. The
+per-state bond totals in the correction feature vectors can be inspected
+against expected chemistry. Bond valence may fail or yield a different
+formal assignment in conducting, heavily doped or mixed-valence oxides.
+A missing state, failed assignment, peroxide or superoxide blocks application.
+The domain is ordered ordinary oxides. Oxygen-free entries get zero correction.
+
+The fit requires full rank and coverage of every requested state. One
+independent binary per state suffices. With extra observations, Dopingflow
+fits the bond coefficients by experimental-uncertainty-weighted least squares
+and propagates their covariance. A fit with one reference per state can
+reproduce its calibration values exactly and needs independent compounds for
+an accuracy assessment. The fit report records the accepted structures,
+bond counts, coefficients, uncertainties and backend. The corrected hull
+applies the same fitted model to the candidate and competing phases.
 
 Installation
 ------------
@@ -370,7 +418,7 @@ where :math:`\mathcal{S}` contains only workflow cations that pass the
 independent coverage and validation gates below. The :math:`N_M` features are
 evaluated only for ordinary oxides.
 
-``model_family`` accepts four values:
+The composition-based families and the CCE alternative are selected with ``model_family``.
 
 ``manual``
    Fits exactly the user-provided ``correction_terms`` and preserves the
@@ -388,6 +436,10 @@ evaluated only for ordinary oxides.
    Compares the admissible M0 and M1 candidates on identical leave-one-out
    observations and publishes M1 only when it clears every configured gate.
    Otherwise it deterministically falls back to M0; equality also goes to M0.
+
+``cce``
+   Fits one coefficient per cation oxidation state and oxygen bond type.
+   See the CCE procedure above.
 
 With ``m1_elements = "workflow"``, candidate M1 elements are the non-oxygen
 host and dopants inferred from ``[references].host`` and ``[doping]``. An array

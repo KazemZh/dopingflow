@@ -167,6 +167,31 @@ dopingflow surface-pourbaix -c input.toml
 dopingflow leaching -c input.toml
 ```
 
+### Coordination-corrected formation enthalpies
+
+In **Input Builder → Energy correction (optional)**, enable correction and select
+**CCE (coordination-corrected enthalpies)** under **Correction model family**.
+For Sn–Sb oxides, an example configuration is
+
+```toml
+[energy_correction]
+enabled = true
+model_family = "cce"
+cce_states = ["Sn4+", "Sb3+", "Sb5+"]
+experimental_source = "kingsbury"
+calibration_selection = "manifest"
+calibration_manifest = "reference_structures/corrections/calibration_manifest.csv"
+```
+
+Provide phase-matched binary oxide references for the listed states (for this
+example, SnO₂, Sb₂O₃, and Sb₂O₅). Include states needed by competing phases,
+such as Sn²⁺ if SnO enters the hull. Run `refs-build`, `corrections-fit`,
+`formation`, `collect`, and `phase-diagram` with the same input file.
+The fit report records the additive correction in eV per nearest-neighbor
+cation–O bond for the selected backend. Raw and corrected energies are reported
+side by side. The dedicated vacancy thermodynamics correction supports M0/M1.
+[Method and calibration details](docs/source/methods/energy_corrections.rst)
+
 ### Electrochemical surface states and surface Pourbaix
 
 After surface screening/refinement — or after optional surface segregation — run:

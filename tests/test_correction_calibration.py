@@ -512,3 +512,46 @@ def test_deferred_same_backend_hull_supports_ternary_oxides():
     assert provisional[2]["calculated"]["e_above_hull_eV_per_atom"] == pytest.approx(
         0.2
     )
+
+
+def test_cce_binary_fit_activation_and_coordination_transfer(tmp_path):
+    from dopingflow.correction_workflow import run_corrections_fit as fit
+    from dopingflow.corrections import apply_energy_correction
+
+    config, _ = _write_fixture(tmp_path)
+    config["energy_correction"].update(model_family="cce", cce_states=["Li1+", "Mg2+"])
+    output = fit(config, tmp_path)
+    references = json.loads((tmp_path / "reference_structures/reference_energies.json").read_text())
+    model = load_active_correction_model(config, tmp_path, references)
+    assert model == load_correction_model(output)
+    assert model.model_family == "cce"
+    assert model.units["coefficient"] == "eV_per_bond"
+    # The cubic MgO fixture has eight oxygen images around each Mg site.
+    assert model.coefficients_eV_per_term[1] == pytest.approx(-0.2 / 8)
+    # Rocksalt has six neighbors at the same stoichiometry.
+    oxide = Structure.from_spacegroup("Fm-3m", Lattice.cubic(4.2),
+                                      ["Mg", "O"], [[0, 0, 0], [0.5, 0.5, 0.5]])
+    per_formula = apply_energy_correction(model, "MgO", structure=oxide)
+    assert per_formula.feature_vector == (0, 6)
+    assert per_formula.correction_eV == pytest.approx(-0.15)
+    doubled = oxide * (2, 1, 1)
+    assert apply_energy_correction(model, doubled.composition, structure=doubled).correction_eV == pytest.approx(-1.2)
+    with pytest.raises(ValueError, match="Missing CCE calibration"):
+        apply_energy_correction(model, "CaO", structure=_structure(["Ca", "O"]))
+    config["energy_correction"]["model_family"] = "manual"
+    with pytest.raises(ValueError, match="terms"):
+        load_active_correction_model(config, tmp_path, references)
+
+
+def test_cce_oxidation_state_specific_bonds():
+    from dopingflow.corrections import feature_vector
+
+    crystal = Structure(Lattice.cubic(8), ["Sn2+", "Sn4+", "O2-", "O2-", "O2-"],
+                        [[0, 0, 0], [.5, .5, .5], [.25, 0, 0], [.5, .25, .5], [.5, .75, .5]])
+    terms = ["bond:Sn2+", "bond:Sn4+"]
+    counts, matched, kind = feature_vector("Sn2O3", terms, structure=crystal)
+    assert (counts, matched, kind) == ((1, 2), tuple(terms), "oxide")
+    with pytest.raises(ValueError, match="Missing CCE calibration"):
+        feature_vector("Sn2O3", terms[:1], structure=crystal)
+    with pytest.raises(ValueError, match="structure"):
+        feature_vector("SnO2", terms)

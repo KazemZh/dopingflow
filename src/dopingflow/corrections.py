@@ -23,6 +23,8 @@ import numpy as np
 from pymatgen.analysis.structure_analyzer import oxide_type as classify_oxide_type
 from pymatgen.core import Composition, Structure
 
+from dopingflow import cce
+
 log = logging.getLogger(__name__)
 
 CORRECTIONS_DIR = Path("reference_structures/corrections")
@@ -122,6 +124,10 @@ class CorrectionConfig:
     min_term_support: int
     max_condition_number: float
     poor_fit_rmse_warning_eV_per_atom: float
+
+    @property
+    def uses_model_selection(self) -> bool:
+        return self.model_family in {"m0", "m1", "auto"}
 
 
 @dataclass(frozen=True)
@@ -241,6 +247,8 @@ def _resolve_optional_path(root: Path, value: Any) -> Path | None:
 
 def normalize_correction_term(term: str) -> str:
     value = str(term).strip()
+    if value.startswith("bond:"):
+        return cce.bond_term(value[5:])
     lower = value.lower()
     if lower in _OXYGEN_TERMS:
         return lower
@@ -382,17 +390,26 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
         )
 
     model_family = str(raw.get("model_family", "manual")).strip().lower()
-    if model_family not in {"manual", "m0", "m1", "auto"}:
+    if model_family not in {"manual", "m0", "m1", "auto", "cce"}:
         raise ValueError(
-            "[energy_correction].model_family must be one of: manual, m0, m1, auto"
+            "[energy_correction].model_family must be one of: manual, m0, m1, auto, cce"
         )
 
-    terms_raw = raw.get("correction_terms", ["oxide"])
-    if not isinstance(terms_raw, (list, tuple)) or not terms_raw:
-        raise ValueError("[energy_correction].correction_terms must be a non-empty array")
-    terms = tuple(normalize_correction_term(str(term)) for term in terms_raw)
+    if model_family == "cce":
+        states = raw.get("cce_states")
+        if not isinstance(states, (list, tuple)) or not states:
+            raise ValueError("CCE requires cce_states, e.g. ['Sn4+', 'Sb5+']")
+        terms = tuple(cce.bond_term(state) for state in states)
+    else:
+        terms_raw = raw.get("correction_terms", ["oxide"])
+        if not isinstance(terms_raw, (list, tuple)) or not terms_raw:
+            raise ValueError("[energy_correction].correction_terms must be a non-empty array")
+        terms = tuple(normalize_correction_term(str(term)) for term in terms_raw)
+        if any(term.startswith("bond:") for term in terms):
+            raise ValueError("CCE bond terms require model_family='cce'")
     if len(set(terms)) != len(terms):
-        raise ValueError("[energy_correction].correction_terms contains duplicates")
+        setting = "cce_states" if model_family == "cce" else "correction_terms"
+        raise ValueError(f"[energy_correction].{setting} contains duplicates")
     allow_element_terms = bool(raw.get("allow_element_terms", False))
     explicit_composition_terms = any(
         term.startswith("element:") or term.startswith(_OXIDE_CATION_PREFIX)
@@ -403,12 +420,12 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
             "Explicit element/oxide-cation correction terms require "
             "[energy_correction].allow_element_terms=true after scientific validation."
         )
-    if model_family != "manual" and explicit_composition_terms:
+    if model_family in {"m0", "m1", "auto"} and explicit_composition_terms:
         raise ValueError(
             "Automatic M0/M1 model families derive oxide-cation terms from workflow "
             "coverage; remove explicit element terms from correction_terms"
         )
-    if model_family != "manual" and tuple(terms) != ("oxide",):
+    if model_family in {"m0", "m1", "auto"} and tuple(terms) != ("oxide",):
         raise ValueError(
             "M0/M1 model selection currently requires correction_terms=[\"oxide\"]"
         )
@@ -424,7 +441,7 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
             "[energy_correction].m1_elements must be \"workflow\" or an array of symbols"
         )
     outside_target = sorted(set(m1_elements) - set(target_elements))
-    if model_family != "manual" and outside_target:
+    if model_family in {"m0", "m1", "auto"} and outside_target:
         raise ValueError(
             "[energy_correction].m1_elements must be drawn from the inferred host/dopant "
             f"scope; outside scope: {outside_target}"
@@ -488,9 +505,13 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
     )
     max_condition = float(raw.get("max_condition_number", 1.0e8))
     rmse_warning = float(raw.get("poor_fit_rmse_warning_eV_per_atom", 0.20))
-    if min_dof < 1:
+    if model_family == "cce":
+        # A single binary reference per oxidation state defines the paper's coefficient.
+        min_dof = 0
+        min_term_support = 1
+    elif min_dof < 1:
         raise ValueError("[energy_correction].min_degrees_of_freedom must be >= 1")
-    if min_term_support < 2:
+    if model_family != "cce" and min_term_support < 2:
         raise ValueError("[energy_correction].min_term_support must be >= 2")
     if min_element_compounds < 3:
         raise ValueError("[energy_correction].min_element_compounds must be >= 3")
@@ -1010,6 +1031,8 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
                 config.poor_fit_rmse_warning_eV_per_atom
             ),
         }
+    if config.model_family == "cce":
+        payload["cce_features"] = cce.FEATURE_SIGNATURE
     if config.model_family != "manual" or config.calibration_selection != "manifest":
         payload.update(
             {
@@ -1058,7 +1081,8 @@ def feature_vector(
     comp = composition if isinstance(composition, Composition) else Composition(composition)
     if (
         structure is not None
-        and structure.composition.reduced_composition != comp.reduced_composition
+        and structure.composition.element_composition.reduced_composition
+        != comp.element_composition.reduced_composition
     ):
         raise ValueError(
             f"Correction composition {comp.reduced_formula} does not match the "
@@ -1085,6 +1109,13 @@ def feature_vector(
     oxygen_kind = declared_oxygen_kind or detected_oxygen_kind
     if oxygen_kind == "normal":
         oxygen_kind = "oxide"
+
+    if correction_terms and correction_terms[0].startswith("bond:"):
+        if "O" not in comp.element_composition:
+            return tuple(0.0 for _ in correction_terms), (), None
+        if oxygen_kind != "oxide":
+            raise ValueError("CCE requires an ordinary oxide with a relaxed structure")
+        return cce.bond_features(structure, comp, correction_terms)
 
     oxygen_terms_requested = bool(set(correction_terms) & _OXYGEN_TERMS) or any(
         term.startswith(_OXIDE_CATION_PREFIX) for term in correction_terms
@@ -1246,6 +1277,7 @@ def fit_linear_correction_model(
     experimental uncertainty in the same unit.
     """
     terms = tuple(normalize_correction_term(term) for term in correction_terms)
+    is_cce = all(term.startswith("bond:") for term in terms)
     n_rows = len(calibration_rows)
     n_terms = len(terms)
     if n_rows < n_terms + min_degrees_of_freedom:
@@ -1415,7 +1447,8 @@ def fit_linear_correction_model(
     )[:16]
     model = CorrectionModel(
         schema_version=1,
-        method="kingsbury_weighted_linear_composition_correction",
+        method=cce.METHOD if is_cce else "kingsbury_weighted_linear_composition_correction",
+        model_family="cce" if is_cce else "manual",
         fit_id=fit_id,
         backend_signature=dict(backend_signature),
         correction_terms=terms,
@@ -1428,7 +1461,7 @@ def fit_linear_correction_model(
         experimental_dataset_version=experimental_dataset_version,
         fit_input_hash=fit_input_hash,
         units={
-            "coefficient": "eV_per_term_atom",
+            "coefficient": "eV_per_bond" if is_cce else "eV_per_term_atom",
             "covariance": "eV^2",
             "experimental_input": "eV_per_formula_unit",
             "reported_fit_residual": "eV_per_atom",
@@ -1445,8 +1478,10 @@ def fit_linear_correction_model(
             ),
             "pymatgen_version": version("pymatgen"),
             "exclude_polyanions": list(exclude_polyanions),
+            **(cce.FEATURE_SIGNATURE if is_cce else {}),
             "term_scopes": {
                 term: (
+                    "cation_oxygen_bonds" if is_cce else
                     "ordinary_oxide_cation_only"
                     if term.startswith(_OXIDE_CATION_PREFIX)
                     else (
@@ -1577,6 +1612,8 @@ def validate_applicability_compatibility(model: CorrectionModel) -> None:
         "oxide_classification_relative_cutoff": OXIDE_CLASSIFICATION_RELATIVE_CUTOFF,
         "pymatgen_version": version("pymatgen"),
     }
+    if model.model_family == "cce":
+        expected.update(cce.FEATURE_SIGNATURE)
     actual = dict(model.applicability_signature or {})
     differences = {
         key: {"fitted": actual.get(key), "current": value}
@@ -1591,12 +1628,16 @@ def validate_applicability_compatibility(model: CorrectionModel) -> None:
 
 
 def _validate_active_model_semantics(model: CorrectionModel) -> None:
-    if model.method != "kingsbury_weighted_linear_composition_correction":
+    is_cce = model.model_family == "cce"
+    expected_method = cce.METHOD if is_cce else "kingsbury_weighted_linear_composition_correction"
+    if any(term.startswith("bond:") != is_cce for term in model.correction_terms):
+        raise ValueError("Correction terms do not match model family; rerun corrections-fit")
+    if model.method != expected_method:
         raise ValueError(
             f"Unsupported active correction method {model.method!r}; rerun corrections-fit"
         )
     expected_units = {
-        "coefficient": "eV_per_term_atom",
+        "coefficient": "eV_per_bond" if is_cce else "eV_per_term_atom",
         "covariance": "eV^2",
         "experimental_input": "eV_per_formula_unit",
         "reported_fit_residual": "eV_per_atom",
@@ -1611,7 +1652,7 @@ def _validate_active_model_semantics(model: CorrectionModel) -> None:
             "Correction model unit convention is incompatible; rerun "
             f"corrections-fit. Differences: {differences}"
         )
-    if model.model_family not in {"manual", "m0", "m1"}:
+    if model.model_family not in {"manual", "m0", "m1", "cce"}:
         raise ValueError(
             f"Unsupported correction model family {model.model_family!r}; "
             "rerun corrections-fit"
@@ -1900,7 +1941,7 @@ def load_active_correction_model(
     validate_backend_compatibility(model, signature)
     validate_applicability_compatibility(model)
     _validate_active_model_semantics(model)
-    if config.model_family == "manual":
+    if config.model_family in {"manual", "cce"}:
         if tuple(model.correction_terms) != tuple(config.correction_terms):
             raise ValueError(
                 "Fitted correction terms do not match input.toml; rerun corrections-fit"

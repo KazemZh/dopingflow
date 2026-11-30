@@ -1164,6 +1164,8 @@ def run_corrections_fit(
                 elemental_energies,
             )
             structure = Structure.from_file(str(calculated["relaxed_structure_path"]))
+            if config.model_family == "cce" and len(structure.composition.element_composition) != 2:
+                raise ValueError("CCE calibration requires a binary oxide")
             vector, matched_terms, detected_oxide_type = feature_vector(
                 structure.composition.reduced_composition,
                 config.correction_terms,
@@ -1335,14 +1337,14 @@ def run_corrections_fit(
         for record in manifest_records
     ]
     model_selection: ModelSelectionResult | None = None
-    selected_family = "manual"
+    selected_family = "cce" if config.model_family == "cce" else "manual"
     selected_terms = tuple(config.correction_terms)
     candidate_terms: dict[str, tuple[str, ...]] = {
-        "manual": selected_terms,
+        selected_family: selected_terms,
     }
     selection_report: dict[str, Any] | None = None
     selection_run_hash = ""
-    if config.model_family != "manual":
+    if config.uses_model_selection:
         selection_config = ModelSelectionConfig(
             min_m0_compounds=max(8, 1 + config.min_degrees_of_freedom),
             min_independent_cation_support=config.min_element_compounds,
@@ -1423,7 +1425,7 @@ def run_corrections_fit(
     for snapshot, row in zip(accepted_snapshot, calibration_rows, strict=True):
         snapshot["feature_vector"] = list(row["feature_vector"])
         snapshot["matched_terms"] = list(row["matched_terms"])
-        if config.model_family != "manual":
+        if config.uses_model_selection:
             snapshot["selected_model_family"] = selected_family
 
     fit_hash_payload = {
@@ -1451,7 +1453,7 @@ def run_corrections_fit(
                 ),
             },
         }
-    if config.model_family != "manual":
+    if config.uses_model_selection:
         fit_hash_payload.update(
             {
                 "model_family": selected_family,
@@ -1476,7 +1478,7 @@ def run_corrections_fit(
             output_dir / CALCULATION_CACHE_FILENAME,
             output_dir / REJECTED_FILENAME,
         )
-        if config.model_family != "manual":
+        if config.uses_model_selection:
             required_sidecars += (
                 output_dir / MODEL_SELECTION_FILENAME,
                 *tuple(
@@ -1498,7 +1500,7 @@ def run_corrections_fit(
             existing.fit_input_hash == fit_input_hash
             and existing.activation_input_hash == activation_input_hash
             and (
-                config.model_family == "manual"
+                not config.uses_model_selection
                 or existing.selection_run_hash == selection_run_hash
             )
             and all(path.exists() for path in required_sidecars)
@@ -1542,7 +1544,7 @@ def run_corrections_fit(
             activation_input_hash=activation_input_hash,
             exclude_polyanions=config.exclude_polyanions,
         )
-        if config.model_family != "manual":
+        if config.uses_model_selection:
             candidate_model = replace(
                 candidate_model,
                 model_family=family,

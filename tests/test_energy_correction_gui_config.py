@@ -39,6 +39,7 @@ def test_gui_exposes_all_experimental_source_modes_and_fit_stage():
         "m0",
         "m1",
         "auto",
+        "cce",
     ]
     assert config.STEP_KEYS.index("corrections") == config.STEP_KEYS.index("refs") + 1
 

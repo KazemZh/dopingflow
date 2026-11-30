@@ -2327,7 +2327,7 @@ if tab == "Input Builder":
 
             family_choices = CHOICES.get(
                 "energy_correction.model_family",
-                ["manual", "m0", "m1", "auto"],
+                ["manual", "m0", "m1", "auto", "cce"],
             )
             current_family = str(
                 correction.get("model_family", correction_defaults["model_family"])
@@ -2337,6 +2337,7 @@ if tab == "Input Builder":
             correction["model_family"] = st.selectbox(
                 "Correction model family",
                 family_choices,
+                format_func=lambda key: "CCE (coordination-corrected enthalpies)" if key == "cce" else key,
                 index=family_choices.index(current_family),
                 help=(
                     "M0 fits only the ordinary-oxide oxygen term. M1 adds only "
@@ -2380,7 +2381,18 @@ if tab == "Input Builder":
                     "This is not [references].oxides_ref."
                 ),
             )
-            if correction["model_family"] == "manual":
+            if correction["model_family"] == "cce":
+                state_text = st.text_input(
+                    "CCE cation oxidation states",
+                    value=", ".join(correction.get("cce_states", [])),
+                    placeholder="Sn4+, Sb3+, Sb5+",
+                    help="Include every cation state needed by candidates and competing oxides. "
+                         "Supply phase-matched binary oxide calibration structures.",
+                )
+                correction["cce_states"] = [x.strip() for x in state_text.split(",") if x.strip()]
+                if not correction["cce_states"]:
+                    st.error("At least one CCE cation state is required.")
+            elif correction["model_family"] == "manual":
                 term_text = st.text_input(
                     "Correction terms",
                     value=", ".join(
@@ -2536,36 +2548,37 @@ if tab == "Input Builder":
                     )
                 else:
                     correction["max_calculated_e_above_hull_eV_per_atom"] = False
-                correction["min_degrees_of_freedom"] = int(
-                    st.number_input(
-                        "Minimum residual degrees of freedom",
-                        min_value=1,
-                        value=int(
-                            correction.get(
-                                "min_degrees_of_freedom",
-                                correction_defaults["min_degrees_of_freedom"],
-                            )
-                        ),
-                        step=1,
+                if correction["model_family"] != "cce":
+                    correction["min_degrees_of_freedom"] = int(
+                        st.number_input(
+                            "Minimum residual degrees of freedom",
+                            min_value=1,
+                            value=int(
+                                correction.get(
+                                    "min_degrees_of_freedom",
+                                    correction_defaults["min_degrees_of_freedom"],
+                                )
+                            ),
+                            step=1,
+                        )
                     )
-                )
-                correction["min_term_support"] = int(
-                    st.number_input(
-                        "Minimum calibration compounds per fitted term",
-                        min_value=2,
-                        value=int(
-                            correction.get(
-                                "min_term_support",
-                                correction_defaults["min_term_support"],
-                            )
-                        ),
-                        step=1,
-                        help=(
-                            "Every fitted correction term must be represented by at "
-                            "least this many accepted calibration compounds."
-                        ),
+                    correction["min_term_support"] = int(
+                        st.number_input(
+                            "Minimum calibration compounds per fitted term",
+                            min_value=2,
+                            value=int(
+                                correction.get(
+                                    "min_term_support",
+                                    correction_defaults["min_term_support"],
+                                )
+                            ),
+                            step=1,
+                            help=(
+                                "Every fitted correction term must be represented by at "
+                                "least this many accepted calibration compounds."
+                            ),
+                        )
                     )
-                )
                 if correction["model_family"] in {"m1", "auto"}:
                     correction["min_element_compounds"] = int(
                         st.number_input(

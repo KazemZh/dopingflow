@@ -444,7 +444,7 @@ project correction directory.
 model_family (string, default: "manual")
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-One of ``"manual"``, ``"m0"``, ``"m1"``, or ``"auto"``:
+Available correction families include the following.
 
 - ``manual`` fits exactly ``correction_terms`` and preserves the previous
   behavior.
@@ -455,8 +455,19 @@ One of ``"manual"``, ``"m0"``, ``"m1"``, or ``"auto"``:
   observations and publishes M1 only when it clears every configured gate;
   otherwise it falls back deterministically to M0.
 
-The non-manual modes require ``correction_terms = ["oxide"]``. They record the
+- ``cce`` fits oxidation-state-specific cation–oxygen bond coefficients from
+  binary oxide calibration structures. Set ``cce_states`` for this family.
+
+The M0, M1 and auto modes require ``correction_terms = ["oxide"]``. They record the
 automatic decision even when ``m0`` or ``m1`` forces the published family.
+
+cce_states (array of strings, required for CCE)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+List every calibrated cation and positive formal valence, for example
+``["Sn2+", "Sn4+", "Sb3+", "Sb5+"]``. The entries define the coefficient
+basis. Include states needed by candidates, host references and competing
+oxides. See :doc:`methods/energy_corrections` for assignment and fitting.
 
 m1_elements (string or array, default: "workflow")
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

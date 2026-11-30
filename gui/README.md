@@ -39,6 +39,11 @@ analysis.
 
 ---
 
+In the Input Builder, open **Energy correction (optional)** and enable the
+correction. Select **CCE (coordination-corrected enthalpies)** and enter
+comma-separated oxidation states such as `Sn4+, Sb3+, Sb5+`. Save the input
+and run **corrections-fit** after building the reference energies.
+
 ## Launching the GUI
 
 From the repository/project root:
