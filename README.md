@@ -170,7 +170,7 @@ dopingflow leaching -c input.toml
 ### Coordination-corrected formation enthalpies
 
 In **Input Builder → Energy correction (optional)**, enable correction and select
-**CCE (coordination-corrected enthalpies)** under **Correction model family**.
+**Coordination-corrected enthalpies (CCE)** under **Correction method**.
 For Sn–Sb oxides, an example configuration is
 
 ```toml
@@ -179,11 +179,11 @@ enabled = true
 model_family = "cce"
 cce_states = ["Sn4+", "Sb3+", "Sb5+"]
 experimental_source = "kingsbury"
-calibration_selection = "manifest"
-calibration_manifest = "reference_structures/corrections/calibration_manifest.csv"
+calibration_selection = "references"
 ```
 
-Provide phase-matched binary oxide references for the listed states (for this
+The CCE default reuses converged host and oxide energies from `refs-build`.
+Select `manifest` for an explicit calibration list. Include phase-matched binary oxide references for the listed states (for this
 example, SnO₂, Sb₂O₃, and Sb₂O₅). Include states needed by competing phases,
 such as Sn²⁺ if SnO enters the hull. Run `refs-build`, `corrections-fit`,
 `formation`, `collect`, and `phase-diagram` with the same input file.

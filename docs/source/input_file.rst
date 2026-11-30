@@ -478,8 +478,13 @@ candidate M1 elements. Elements without independent support are excluded and
 reported rather than assigned guessed coefficients. The array does not narrow
 the complete host-and-dopant scope used by phase-resolved discovery.
 
-calibration_selection (string, default: "manifest")
+calibration_selection (string)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+CCE defaults to ``"references"``, which reads the host unit cell and oxide
+energies from ``refs-build``. No calibration CSV is required. An explicitly
+selected manifest or phase-resolved mode takes precedence. Other model families
+default to ``"manifest"``.
 
 ``"manifest"`` uses only the explicitly listed calibration rows.
 ``"phase_resolved"`` considers every strict non-generic ordinary oxide

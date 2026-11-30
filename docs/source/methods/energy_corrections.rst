@@ -31,7 +31,17 @@ Coordination-corrected enthalpies for oxides
 Select ``model_family = "cce"`` and enter ``cce_states``, for example
 ``["Sn4+", "Sb3+", "Sb5+"]``. Fit against phase-matched binary oxides with
 the same backend and elemental energy references used by the bulk workflow.
-Manifest and phase-resolved calibration both use the existing experimental,
+By default CCE reads the relaxed host unit cell and oxide entries from
+``reference_structures/reference_energies.json`` and reuses their total energies.
+It checks convergence, calculation settings, structure hashes, composition and
+experimental phase labels. When the measurement has a likely Materials Project
+ID, CCE checks the corresponding cached or downloaded structure against the
+reference geometry. The fit report identifies each accepted reference path and
+energy. Missing states are reported together. Add a missing phase to the
+reference stage and rerun refs-build, or add a missing experimental enthalpy
+via kingsbury+custom. Select manifest to specify the calibration list yourself.
+
+All three calibration modes use the existing experimental,
 convergence, phase and provenance filters.
 
 For a single binary reference with one cation state, Dopingflow stores the

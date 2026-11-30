@@ -519,7 +519,7 @@ def test_cce_binary_fit_activation_and_coordination_transfer(tmp_path):
     from dopingflow.corrections import apply_energy_correction
 
     config, _ = _write_fixture(tmp_path)
-    config["energy_correction"].update(model_family="cce", cce_states=["Li1+", "Mg2+"])
+    config["energy_correction"].update(model_family="cce", calibration_selection="manifest", cce_states=["Li1+", "Mg2+"])
     output = fit(config, tmp_path)
     references = json.loads((tmp_path / "reference_structures/reference_energies.json").read_text())
     model = load_active_correction_model(config, tmp_path, references)
@@ -555,3 +555,43 @@ def test_cce_oxidation_state_specific_bonds():
         feature_vector("Sn2O3", terms[:1], structure=crystal)
     with pytest.raises(ValueError, match="structure"):
         feature_vector("SnO2", terms)
+
+
+def test_cce_reuses_reference_host_and_oxide_without_manifest(tmp_path, monkeypatch):
+    from dopingflow.correction_workflow import run_corrections_fit as fit
+    config, manifest = _write_fixture(tmp_path)
+    manifest.unlink()
+    settings = config["energy_correction"]
+    settings.update(model_family="cce", cce_states=["Li1+", "Mg2+"])
+    ref_path = tmp_path / "reference_structures/reference_energies.json"
+    data = json.loads(ref_path.read_text())
+    for formula, energy in (("Li2O", -3.0), ("MgO", -2.0)):
+        path = manifest.parent / f"{formula}.POSCAR"
+        sha = _file_sha256(path)
+        if formula == "Li2O":
+            data["host"].update(name=formula, E_unit_total_eV=energy,
+                                source_poscar=str(path), source_sha256=sha)
+        else:
+            data["references"][formula] = dict(type="oxide", E_total_eV=energy,
+                source_poscar=str(path), source_sha256=sha, relaxed_poscar=str(path),
+                relaxed_sha256=sha, converged=True, relaxation_signature=data["host"]["relaxation_signature"])
+    ref_path.write_text(json.dumps(data))
+    from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+    path = tmp_path / settings["experimental_data"]
+    with path.open() as handle:
+        rows = list(csv.DictReader(handle))
+    for row in rows:
+        structure = Structure.from_file(manifest.parent / (row["formula"] + ".POSCAR"))
+        row["phase"] = SpacegroupAnalyzer(structure).get_space_group_symbol()
+    with path.open("w") as handle:
+        writer = csv.DictWriter(handle, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    monkeypatch.setattr(calibration_module, "_relax_structure_and_energy",
+                        lambda *args: pytest.fail("reference relaxed twice"))
+    model = fit(config, tmp_path)
+    report = json.loads((model.parent / "correction_fit_report.json").read_text())
+    assert {row["formula"] for row in report["accepted_records"]} == {"Li2O", "MgO"}
+    settings["cce_states"] += ["Sn4+", "Sb5+"]
+    with pytest.raises(ValueError, match=r"(?s)Sn4\+.*Sb5\+"):
+        fit(config, tmp_path)

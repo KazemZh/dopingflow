@@ -2295,31 +2295,40 @@ if tab == "Input Builder":
                     correction_defaults["calibration_selection"],
                 )
             ).lower()
+            if correction_method == "cce":
+                selection_choices = ["references", *selection_choices]
+                saved = cfg_raw.get("energy_correction", {})
+                if current_method != "cce" or ("calibration_selection" not in saved and
+                        "cce_reference_selection" not in st.session_state):
+                    current_selection = "references"
             if current_selection not in selection_choices:
                 current_selection = "manifest"
             correction["calibration_selection"] = st.selectbox(
                 "Calibration selection",
                 selection_choices,
+                key="cce_reference_selection" if correction_method == "cce" else "composition_selection",
                 index=selection_choices.index(current_selection),
                 help=(
+                    "references reuses matching host and oxide calculations from refs-build. "
                     "phase_resolved discovers every strict ordinary binary oxide for "
                     "the host/dopant elements in the experimental dataset."
                 ),
             )
 
-            correction["calibration_manifest"] = st.text_input(
-                "Calibration manifest",
-                value=str(
-                    correction.get(
-                        "calibration_manifest",
-                        correction_defaults["calibration_manifest"],
-                    )
-                ),
-                help=(
-                    "Separate list of phase-matched calibration structures/energies. "
-                    "This is not [references].oxides_ref."
-                ),
-            )
+            if correction["calibration_selection"] != "references":
+                correction["calibration_manifest"] = st.text_input(
+                    "Calibration manifest",
+                    value=str(
+                        correction.get(
+                            "calibration_manifest",
+                            correction_defaults["calibration_manifest"],
+                        )
+                    ),
+                    help=(
+                        "Separate list of phase-matched calibration structures/energies. "
+                        "This is not [references].oxides_ref."
+                    ),
+                )
             if correction["model_family"] == "cce":
                 state_text = st.text_input(
                     "CCE cation oxidation states",

@@ -18,6 +18,7 @@ from pymatgen.core import Composition, Structure
 from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
 from pymatgen.symmetry.groups import SpaceGroup
 
+from dopingflow.cce_references import require_coverage, select_references
 from dopingflow.calibration_expansion import (
     discover_phase_resolved_oxides,
     fetch_optimade_structure,
@@ -979,8 +980,13 @@ def run_corrections_fit(
 
     output_dir = model_directory(root, backend_signature)
     output_dir.mkdir(parents=True, exist_ok=True)
-    manifest_records = load_calibration_manifest(config, root)
     experimental = load_experimental_dataset(config)
+    rejected = []
+    if config.calibration_selection == "references":
+        manifest_records, rejected = select_references(
+            reference_data, experimental, config, relaxation_signature, output_dir)
+    else:
+        manifest_records = load_calibration_manifest(config, root)
     expansion_snapshot: dict[str, Any] | None = None
     if config.calibration_selection == "phase_resolved":
         manifest_records, expansion_snapshot = _materialize_phase_resolved_candidates(
@@ -1005,7 +1011,6 @@ def run_corrections_fit(
     calculation_cache = _read_json(cache_path) if cache_path.exists() else {}
     updated_cache = dict(calculation_cache)
     prepared: list[tuple[dict[str, Any], ExperimentalRecord, str | None]] = []
-    rejected: list[dict[str, Any]] = []
 
     for manifest_record in manifest_records:
         experimental_record, match_note = _match_experimental_record(
@@ -1153,6 +1158,7 @@ def run_corrections_fit(
         prepared.append((calculated, experimental_record, match_note))
 
     if not prepared:
+        require_coverage(config, experimental, [], rejected)
         _write_json(output_dir / REJECTED_FILENAME, rejected)
         raise ValueError("No calibration records passed formula, phase, and quality filters")
 
@@ -1237,6 +1243,7 @@ def run_corrections_fit(
     _write_json(cache_path, updated_cache)
     _write_json(output_dir / REJECTED_FILENAME, rejected)
     if not provisional:
+        require_coverage(config, experimental, [], rejected)
         raise ValueError(
             "No calibration records remain after correction-model applicability checks"
         )
@@ -1270,6 +1277,7 @@ def run_corrections_fit(
             continue
         uncertainty_filtered.append((item, experimental_record))
     _write_json(output_dir / REJECTED_FILENAME, rejected)
+    require_coverage(config, experimental, [item for item, _ in uncertainty_filtered], rejected)
     if not uncertainty_filtered:
         raise ValueError(
             "No calibration records remain after experimental uncertainty filtering"
@@ -1297,6 +1305,7 @@ def run_corrections_fit(
             "calculated_structure_path": calculated["relaxed_structure_path"],
             "calculated_structure_sha256": calculated["relaxed_structure_sha256"],
             "source_structure_sha256": calculated["source_sha256"],
+            "source_structure_path": calculated["source_structure_path"],
             "energy_source": calculated["energy_source"],
             "source_space_group": calculated["source_space_group"],
             "relaxed_space_group": calculated["relaxed_space_group"],

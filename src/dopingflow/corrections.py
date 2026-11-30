@@ -453,11 +453,13 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
         )
 
     calibration_selection = str(
-        raw.get("calibration_selection", "manifest")
+        raw.get("calibration_selection", "references" if model_family == "cce" else "manifest")
     ).strip().lower()
-    if calibration_selection not in {"manifest", "phase_resolved"}:
+    if calibration_selection == "references" and model_family != "cce":
+        raise ValueError("Reference reuse is available for CCE")
+    if calibration_selection not in {"references", "manifest", "phase_resolved"}:
         raise ValueError(
-            "[energy_correction].calibration_selection must be manifest or phase_resolved"
+            "[energy_correction].calibration_selection must be references, manifest or phase_resolved"
         )
     auto_fetch_phase_structures = bool(raw.get("auto_fetch_phase_structures", False))
     if auto_fetch_phase_structures and calibration_selection != "phase_resolved":
@@ -980,7 +982,7 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
 
     manifest = config.calibration_manifest
     manifest_structures: list[dict[str, str | None]] = []
-    if manifest.exists():
+    if config.calibration_selection != "references" and manifest.exists():
         with manifest.open(newline="", encoding="utf-8-sig") as handle:
             for row in csv.DictReader(handle):
                 value = str(
@@ -1012,7 +1014,7 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
                 else None
             ),
             "calibration_manifest": str(manifest),
-            "calibration_manifest_sha256": file_hash(manifest),
+            "calibration_manifest_sha256": file_hash(manifest) if config.calibration_selection != "references" else None,
             "manifest_structures": manifest_structures,
             "correction_terms": config.correction_terms,
             "allow_element_terms": config.allow_element_terms,
@@ -1031,6 +1033,8 @@ def correction_activation_hash(config: CorrectionConfig, root: Path) -> str:
                 config.poor_fit_rmse_warning_eV_per_atom
             ),
         }
+    if config.calibration_selection == "references":
+        payload["reference_energies_sha256"] = file_hash(root / "reference_structures/reference_energies.json")
     if config.model_family == "cce":
         payload["cce_features"] = cce.FEATURE_SIGNATURE
     if config.model_family != "manual" or config.calibration_selection != "manifest":
