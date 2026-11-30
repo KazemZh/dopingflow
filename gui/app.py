@@ -2301,12 +2301,13 @@ if tab == "Input Builder":
                 if correction_method == "cce"
                 else str(correction_defaults["calibration_selection"])
             )
-            current_selection = str(
-                correction.get(
-                    "calibration_selection",
-                    default_selection,
-                )
-            ).lower()
+            saved_correction = cfg_raw.get("energy_correction", {})
+            has_saved_selection = "calibration_selection" in saved_correction
+            current_selection = (
+                str(correction.get("calibration_selection", default_selection)).lower()
+                if has_saved_selection or correction_method != "cce"
+                else default_selection
+            )
             method_changed = current_method != correction_method
             if method_changed:
                 current_selection = default_selection
