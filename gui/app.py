@@ -2128,85 +2128,6 @@ if tab == "Input Builder":
             st.info("CUDA mode uses batched GPU inference.")
             
     # -----------------------------
-    # FORMATION
-    # -----------------------------
-    with st.expander("Formation energy", expanded=False):
-        st.subheader("Formation energy evaluation")
-
-        st.write("Formation energy is computed as:")
-
-        st.latex(
-            r"E_{\mathrm{form}} = E_{\mathrm{doped}} - E_{\mathrm{pristine}}"
-            r" - \sum_i n_i \mu_i + \sum_j n_j \mu_j"
-        )
-
-        st.write("where:")
-        st.markdown(
-            """
-    - **$E_{\\mathrm{doped}}$**: relaxed doped structure energy  
-    - **$E_{\\mathrm{pristine}}$**: pristine reference energy  
-    - **$n_i,\\mu_i$**: number and chemical potential of dopants  
-    - **$n_j,\\mu_j$**: number and chemical potential of removed host atoms  
-
-    Chemical potentials are obtained from the **refs-build** stage.
-            """
-        )
-
-        st.divider()
-        st.subheader("Normalization scheme")
-
-        norm = st.selectbox(
-            "How to report formation energy",
-            CHOICES["formation.normalize"],
-            index=CHOICES["formation.normalize"].index(
-                cfg_edit["formation"].get("normalize", "per_dopant")
-            ),
-            help="Controls how formation energy is reported in the final CSV/summary.",
-        )
-        cfg_edit["formation"]["normalize"] = norm
-
-        # Show explanation ONLY for the selected normalization
-        if norm == "per_dopant":
-            st.info("**per_dopant**: compares stability per dopant atom (useful across different dopant counts).")
-            st.latex(r"\frac{E_{\mathrm{form}}}{N_{\mathrm{dopant}}}")
-
-        elif norm == "per_host":
-            st.info("**per_host**: normalizes by the number of atoms (or host-sites, depending on your definition).")
-            st.latex(r"\frac{E_{\mathrm{form}}}{N}")
-
-        elif norm == "total":
-            st.info("**total**: raw formation energy of the doped supercell (in eV).")
-            st.latex(r"E_{\mathrm{form}} \; [\mathrm{eV}]")
-
-        st.divider()
-        st.subheader("Relative oxide-reference energies")
-        cfg_edit["formation"]["relative_enabled"] = st.checkbox(
-            "Write relative per-cation energy columns",
-            value=bool(cfg_edit["formation"].get("relative_enabled", False)),
-            help=(
-                "Writes one relative formation and mixing-energy column for each "
-                "oxide-reference scenario. All settings remain in [formation]."
-            ),
-        )
-        endpoint_value = str(cfg_edit["formation"].get("endpoint_x", "auto"))
-        endpoint_text = st.text_input(
-            "endpoint_x",
-            value=endpoint_value,
-            help="Use 'auto' for the oxide endmember, or enter a fraction in (0, 1].",
-            disabled=not cfg_edit["formation"]["relative_enabled"],
-        ).strip()
-        if endpoint_text.lower() in {"", "auto"}:
-            cfg_edit["formation"]["endpoint_x"] = "auto"
-        else:
-            try:
-                parsed_endpoint = float(endpoint_text)
-                if not 0.0 < parsed_endpoint <= 1.0:
-                    raise ValueError
-                cfg_edit["formation"]["endpoint_x"] = parsed_endpoint
-            except ValueError:
-                st.error("endpoint_x must be 'auto' or a number in (0, 1].")
-
-    # -----------------------------
     # OPTIONAL ENERGY CORRECTION
     # -----------------------------
     with st.expander("Energy correction (optional)", expanded=False):
@@ -2247,7 +2168,7 @@ if tab == "Input Builder":
             "reuse_fitted": True,
         }
         correction["enabled"] = st.checkbox(
-            "Enable backend-specific experimental energy correction",
+            "Apply fitted energy correction",
             value=bool(correction.get("enabled", correction_defaults["enabled"])),
             help=(
                 "Fits new coefficients using energies from the selected references "
@@ -2256,6 +2177,11 @@ if tab == "Input Builder":
         )
 
         if correction["enabled"]:
+            st.caption(
+                "When enabled, the selected correction is fitted against the configured "
+                "experimental formation enthalpies and applied to formation energies and "
+                "corrected phase diagrams."
+            )
             refs_backend = cfg_edit.get("references", {})
             relax_backend = cfg_edit.get("relax", {})
             refs_identity = tuple(
@@ -2325,26 +2251,39 @@ if tab == "Input Builder":
                 ),
             )
 
-            family_choices = CHOICES.get(
-                "energy_correction.model_family",
-                ["manual", "m0", "m1", "auto", "cce"],
-            )
             current_family = str(
                 correction.get("model_family", correction_defaults["model_family"])
             ).lower()
-            if current_family not in family_choices:
-                current_family = "manual"
-            correction["model_family"] = st.selectbox(
-                "Correction model family",
-                family_choices,
-                format_func=lambda key: "CCE (coordination-corrected enthalpies)" if key == "cce" else key,
-                index=family_choices.index(current_family),
+            current_method = "cce" if current_family == "cce" else "composition"
+            correction_method = st.selectbox(
+                "Correction method",
+                ["composition", "cce"],
+                index=["composition", "cce"].index(current_method),
+                format_func=lambda key: (
+                    "Existing composition-based correction"
+                    if key == "composition"
+                    else "Coordination-corrected enthalpies (CCE)"
+                ),
                 help=(
-                    "M0 fits only the ordinary-oxide oxygen term. M1 adds only "
-                    "independently supported oxide-cation terms. Auto compares both "
-                    "on identical cross-validation folds and prefers M0 unless M1 wins."
+                    "Choose the existing correction based on oxygen/cation counts, "
+                    "or CCE based on cation oxidation state and nearest-neighbor O bonds."
                 ),
             )
+            if correction_method == "cce":
+                correction["model_family"] = "cce"
+            else:
+                family_choices = ["manual", "m0", "m1", "auto"]
+                if current_family not in family_choices:
+                    current_family = "auto"
+                correction["model_family"] = st.selectbox(
+                    "Composition correction fit",
+                    family_choices,
+                    index=family_choices.index(current_family),
+                    help=(
+                        "M0 fits the oxygen term. M1 adds supported oxide-cation terms. "
+                        "Auto compares both and selects M1 only when it improves validation."
+                    ),
+                )
 
             selection_choices = CHOICES.get(
                 "energy_correction.calibration_selection",
@@ -2705,6 +2644,86 @@ if tab == "Input Builder":
                 "A corrected hull is produced only when every participating "
                 "non-elemental entry is compatible with the fitted model."
             )
+
+
+    # -----------------------------
+    # FORMATION
+    # -----------------------------
+    with st.expander("Formation energy", expanded=False):
+        st.subheader("Formation energy evaluation")
+
+        st.write("Formation energy is computed as:")
+
+        st.latex(
+            r"E_{\mathrm{form}} = E_{\mathrm{doped}} - E_{\mathrm{pristine}}"
+            r" - \sum_i n_i \mu_i + \sum_j n_j \mu_j"
+        )
+
+        st.write("where:")
+        st.markdown(
+            """
+    - **$E_{\\mathrm{doped}}$**: relaxed doped structure energy
+    - **$E_{\\mathrm{pristine}}$**: pristine reference energy
+    - **$n_i,\\mu_i$**: number and chemical potential of dopants
+    - **$n_j,\\mu_j$**: number and chemical potential of removed host atoms
+
+    Chemical potentials are obtained from the **refs-build** stage.
+            """
+        )
+
+        st.divider()
+        st.subheader("Normalization scheme")
+
+        norm = st.selectbox(
+            "How to report formation energy",
+            CHOICES["formation.normalize"],
+            index=CHOICES["formation.normalize"].index(
+                cfg_edit["formation"].get("normalize", "per_dopant")
+            ),
+            help="Controls how formation energy is reported in the final CSV/summary.",
+        )
+        cfg_edit["formation"]["normalize"] = norm
+
+        # Show explanation ONLY for the selected normalization
+        if norm == "per_dopant":
+            st.info("**per_dopant**: compares stability per dopant atom (useful across different dopant counts).")
+            st.latex(r"\frac{E_{\mathrm{form}}}{N_{\mathrm{dopant}}}")
+
+        elif norm == "per_host":
+            st.info("**per_host**: normalizes by the number of atoms (or host-sites, depending on your definition).")
+            st.latex(r"\frac{E_{\mathrm{form}}}{N}")
+
+        elif norm == "total":
+            st.info("**total**: raw formation energy of the doped supercell (in eV).")
+            st.latex(r"E_{\mathrm{form}} \; [\mathrm{eV}]")
+
+        st.divider()
+        st.subheader("Relative oxide-reference energies")
+        cfg_edit["formation"]["relative_enabled"] = st.checkbox(
+            "Write relative per-cation energy columns",
+            value=bool(cfg_edit["formation"].get("relative_enabled", False)),
+            help=(
+                "Writes one relative formation and mixing-energy column for each "
+                "oxide-reference scenario. All settings remain in [formation]."
+            ),
+        )
+        endpoint_value = str(cfg_edit["formation"].get("endpoint_x", "auto"))
+        endpoint_text = st.text_input(
+            "endpoint_x",
+            value=endpoint_value,
+            help="Use 'auto' for the oxide endmember, or enter a fraction in (0, 1].",
+            disabled=not cfg_edit["formation"]["relative_enabled"],
+        ).strip()
+        if endpoint_text.lower() in {"", "auto"}:
+            cfg_edit["formation"]["endpoint_x"] = "auto"
+        else:
+            try:
+                parsed_endpoint = float(endpoint_text)
+                if not 0.0 < parsed_endpoint <= 1.0:
+                    raise ValueError
+                cfg_edit["formation"]["endpoint_x"] = parsed_endpoint
+            except ValueError:
+                st.error("endpoint_x must be 'auto' or a number in (0, 1].")
 
     # -----------------------------
     # PHASE DIAGRAM
