@@ -25,20 +25,25 @@ if st.button("Download all checkpoints in selected families", type="primary"):
     bar = st.progress(0, text="Reading official model catalogs…")
     def report(model, completed, total):
         bar.progress(completed / total, text=f"{completed}/{total}: {model}")
+    def report_skip(backend):
+        st.info(f"{backend.upper()}: automatic checkpoints not yet available from the configured repository. Custom local checkpoints remain supported.")
     try:
-        downloaded = prefetch_dpa_models(families, progress=report)
+        downloaded = prefetch_dpa_models(families, progress=report, on_skip=report_skip)
     except PrefetchError as exc:
         st.error(f"Download incomplete: {exc}. {len(exc.downloaded)} checkpoints available; cached files are retained.")
     except Exception as exc:
         st.error(f"Download incomplete: {exc}. Cached files are retained; retry to resume.")
     else:
-        st.success(f"{len(downloaded)} checkpoints available in the shared cache.")
+        if downloaded:
+            st.success(f"{len(downloaded)} checkpoints available in the shared cache.")
+        else:
+            st.info("No automatic checkpoints available for the selected family.")
 
 rows = []
 for backend in REPOS:
     choices = get_dpa_model_choices(backend)
     if not choices:
-        st.warning(f"{backend}: no published or cached .pt checkpoints found in {REPOS[backend]}.")
+        st.info(f"{backend.upper()}: no automatic checkpoints currently listed. Custom local checkpoints remain supported.")
     for model in choices:
         path = cached_dpa_checkpoint(model)
         rows.append({"Backend": backend, "Checkpoint": model,

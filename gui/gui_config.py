@@ -434,7 +434,7 @@ def dpa_model_input(column, backend, value, key_prefix):
     options = [*choices, custom]
     selected = current if current in choices else (custom if current or not choices else default_dpa_model(backend, choices))
     if not choices:
-        column.warning("No published or cached .pt checkpoints found for this family. Refresh the DPA Model Manager or use a custom local checkpoint.")
+        column.info("No automatic checkpoints currently listed. Use a custom local checkpoint or refresh the DPA Model Manager.")
     selected = column.selectbox(
         f"{backend.upper()} checkpoint", options, index=options.index(selected),
         key=f"{key_prefix}_{backend}_catalog",

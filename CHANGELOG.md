@@ -15,6 +15,7 @@ The format loosely follows semantic versioning.
 
 ## [Unreleased]
 ### Fixed
+- A documentation-only DPA4C repository is now an informational skip rather than a failed bulk download; actual catalog and download errors remain visible.
 - DPA model discovery now supports actual repository filenames, including nested .pt paths; missing catalogs no longer prevent other families from downloading. Preserve Hugging Face snapshot suffixes for DeePMD inference.
 
 ### Added

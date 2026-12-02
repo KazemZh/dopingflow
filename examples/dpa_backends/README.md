@@ -7,7 +7,7 @@ pip install -e ".[dpa4]"
 python -m dopingflow.dpa_models --all
 ```
 
-Use `pip install -e ".[dpa4,gui]"` if the GUI is needed. The `dpa4c` extra installs the same DeePMD-kit/PyTorch runtime. The download step can be skipped for automatic first-use downloads.
+Use `pip install -e ".[dpa4,gui]"` if the GUI is needed. The `dpa4c` extra installs the same DeePMD-kit/PyTorch runtime. The download step can be skipped for automatic first-use downloads. If the DPA4C repository contains documentation only, the command skips that family without failing; compatible custom checkpoints remain supported.
 
 - [dpa4.toml](dpa4.toml): DPA4 calculator settings.
 - [dpa4c.toml](dpa4c.toml): DPA4C calculator settings.

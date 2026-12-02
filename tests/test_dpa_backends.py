@@ -234,3 +234,46 @@ def test_prefetch_continues_if_one_catalog_unavailable(monkeypatch, tmp_path):
         dpa_models.prefetch_dpa_models()
     assert model in err.value.downloaded
     assert "dpa4c" in err.value.failures
+
+
+def test_documentation_only_dpa4c_is_not_an_error(monkeypatch, tmp_path, capsys):
+    from dopingflow import dpa_models
+    model = "DPA4-Neo-OMat24-v20260805"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    def info(repo, **kwargs):
+        files = [".gitattributes", "README.md"]
+        if repo == dpa_models.REPOS["dpa4"]:
+            files.append(model + ".pt")
+        return SimpleNamespace(siblings=[SimpleNamespace(rfilename=f) for f in files])
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        HfApi=lambda: SimpleNamespace(model_info=info)))
+    monkeypatch.setattr(dpa_models, "resolve_dpa_checkpoint", lambda name: tmp_path / (name + ".pt"))
+    dpa_models.get_dpa_model_choices.cache_clear()
+    try:
+        assert dpa_models._remote_choices("dpa4c") == ()
+        assert dpa_models.get_dpa_model_choices("dpa4c") == ()
+        skipped = []
+        result = dpa_models.prefetch_dpa_models(on_skip=skipped.append)
+        assert skipped == ["dpa4c"]
+        assert set(result) == {model}
+        monkeypatch.setattr(sys, "argv", ["dpa_models", "--all"])
+        dpa_models.main()
+        output = capsys.readouterr()
+        assert "DPA4C: automatic checkpoints not yet available" in output.out
+        assert "Done: 1 available checkpoints ready to use." in output.out
+        assert not output.err
+        monkeypatch.setattr(sys, "argv", ["dpa_models", "--backend", "dpa4c"])
+        dpa_models.main()
+        assert "No automatic checkpoints available" in capsys.readouterr().out
+    finally:
+        dpa_models.get_dpa_model_choices.cache_clear()
+
+
+@pytest.mark.parametrize("files", [None, [], ["unexpected.pt2"]])
+def test_unexpected_catalog_state_still_raises(monkeypatch, files):
+    from dopingflow import dpa_models
+    siblings = None if files is None else [SimpleNamespace(rfilename=f) for f in files]
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        HfApi=lambda: SimpleNamespace(model_info=lambda *a, **k: SimpleNamespace(siblings=siblings))))
+    with pytest.raises(RuntimeError):
+        dpa_models._remote_choices("dpa4c")

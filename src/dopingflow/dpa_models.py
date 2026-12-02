@@ -60,10 +60,20 @@ def _catalog_path(backend: str) -> Path:
 def _remote_choices(backend: str) -> tuple[str, ...]:
     from huggingface_hub import HfApi
     info = HfApi().model_info(REPOS[backend], timeout=10)
-    files = [item.rfilename for item in info.siblings or []]
+    if info.siblings is None:
+        raise RuntimeError(f"No file listing returned for {REPOS[backend]}")
+    files = [item.rfilename for item in info.siblings]
     names = {_model_identifier(backend, filename) for filename in files
              if filename.endswith(".pt")}
     names = {name for name in names if is_dpa_model_name(name, backend)}
+    # A successfully queried, documentation-only DPA4C repository is an
+    # expected upstream publication state, not a download failure. Do not
+    # suppress errors for missing listings, network failures or unknown files.
+    if not names and backend == "dpa4c" and files and all(
+        filename in {".gitattributes", "README.md", "LICENSE", "LICENSE.md"}
+        for filename in files
+    ):
+        return ()
     if not names:
         listing = ", ".join(files[:30]) or "(empty repository listing)"
         raise RuntimeError(
@@ -128,14 +138,16 @@ class PrefetchError(RuntimeError):
         super().__init__("; ".join(f"{key}: {value}" for key, value in failures.items()))
 
 
-def prefetch_dpa_models(backends=None, *, progress=None) -> dict[str, Path]:
-    """Download each available family independently; report incomplete results."""
+def prefetch_dpa_models(backends=None, *, progress=None, on_skip=None) -> dict[str, Path]:
+    """Download available families; optionally report documentation-only catalogs."""
     families = tuple(REPOS if backends is None else backends)
     catalog = {}
     failures = {}
     for backend in families:
         try:
             catalog[backend] = _remote_choices(backend)
+            if not catalog[backend] and on_skip is not None:
+                on_skip(backend)
         except Exception as exc:
             failures[backend] = str(exc)
     total = sum(len(names) for names in catalog.values())
@@ -197,14 +209,20 @@ def main() -> None:
         return
     def report(model, completed, total):
         print(f"[{completed}/{total}] {model}", flush=True)
+    def report_skip(backend):
+        print(f"{backend.upper()}: automatic checkpoints not yet available from the configured repository; skipped (custom checkpoints supported).", flush=True)
     try:
-        downloaded = prefetch_dpa_models(families, progress=report)
+        downloaded = prefetch_dpa_models(families, progress=report, on_skip=report_skip)
     except PrefetchError as exc:
         for model, path in exc.downloaded.items():
             print(f"{model}: {path}", flush=True)
         parser.exit(1, f"Download incomplete ({len(exc.downloaded)} available): {exc}\n")
     for model, path in downloaded.items():
         print(f"{model}: {path}", flush=True)
+    if downloaded:
+        print(f"Done: {len(downloaded)} available checkpoints ready to use.", flush=True)
+    else:
+        print("No automatic checkpoints available for the requested family.", flush=True)
 
 
 if __name__ == "__main__":
