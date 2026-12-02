@@ -26,6 +26,7 @@ from dopingflow.surface_pourbaix_thermo import (
 )
 from gui_config import (
     BACKEND_CHOICES,
+    dpa_inputs,
     DEVICE_CHOICES,
     GRACE_MODEL_CHOICES,
     MACE_MODEL_CHOICES,
@@ -1149,6 +1150,9 @@ with st.expander("Configuration & run controls", expanded=True):
             key="surface_pourbaix_screen_task_uma",
         )
 
+    elif backend in {"dpa4", "dpa4c"}:
+        model, task = dpa_inputs(m2, m3, backend, saved_screen, "surface_pourbaix_screen")
+
     else:  # MACE
         mace_models = list(_available_mace_models())
         custom_label = "Custom checkpoint path…"
@@ -1224,6 +1228,8 @@ with st.expander("Configuration & run controls", expanded=True):
 
     st.caption(
         {
+            "dpa4": "DPA4: local DeePMD energy checkpoint; optional head.",
+            "dpa4c": "DPA4C: local DeePMD energy checkpoint; optional head.",
             "m3gnet": "M3GNet: fixed default pretrained model; no task/head.",
             "grace": "GRACE: choose only from GRACE checkpoints; no separate task/head.",
             "uma": "UMA: choose a UMA foundation model and its task.",

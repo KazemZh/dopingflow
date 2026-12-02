@@ -39,7 +39,7 @@ STEP_KEYS = [
 # -----------------------------
 # Shared backend / execution choices
 # -----------------------------
-BACKEND_CHOICES = ["m3gnet", "uma", "mace", "grace"]
+BACKEND_CHOICES = ["m3gnet", "uma", "mace", "grace", "dpa4", "dpa4c"]
 DEVICE_CHOICES = ["cpu", "cuda"]
 OPTIMIZER_CHOICES = ["bfgs", "lbfgs", "fire", "mdmin", "quasinewton"]
 
@@ -413,3 +413,27 @@ DEFAULTS = {
         "oxygen_standard_state_delta_mu_eV_per_O": [],
     },
 }
+
+
+def dpa_model_value(value):
+    """Preserve DeePMD checkpoint paths, not another backend's model alias."""
+    value = str(value or "").strip()
+    return value if value.lower().endswith((".pt", ".pt2")) else ""
+
+
+def dpa_inputs(model_column, task_column, backend, saved, key_prefix):
+    """Render a DPA checkpoint and optional multi-task head without importing DeePMD."""
+    same_backend = str(saved.get("backend", "")).lower() == backend
+    model = model_column.text_input(
+        f"{backend.upper()} checkpoint (.pt / .pt2)",
+        value=dpa_model_value(saved.get("model")) if same_backend else "",
+        key=f"{key_prefix}_{backend}_model",
+        help="Local energy-model checkpoint path; .pt2 must match the runtime device.",
+    ).strip()
+    task = task_column.text_input(
+        "DeePMD head (optional)",
+        value=str(saved.get("task", "")) if same_backend else "",
+        key=f"{key_prefix}_{backend}_task",
+        help="Leave blank for a single-head model; otherwise enter its exact head.",
+    ).strip()
+    return model, task

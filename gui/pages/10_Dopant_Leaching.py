@@ -23,7 +23,7 @@ from dopingflow.leaching import (
     preview_leaching_sites,
     resolve_leaching_output_dir,
 )
-from gui_config import BACKEND_CHOICES, DEVICE_CHOICES, OPTIMIZER_CHOICES
+from gui_config import BACKEND_CHOICES, DEVICE_CHOICES, OPTIMIZER_CHOICES, dpa_inputs
 import view_structure as _view_structure
 
 # Streamlit can keep helper modules cached while rerunning a page after git pulls.
@@ -542,8 +542,11 @@ with st.expander("Configuration & run controls", expanded=True):
         )
     )
     m1, m2 = st.columns(2)
-    model = m1.text_input("Model / checkpoint", value=str(saved.get("model", defaults["model"]))).strip()
-    task = m2.text_input("Task / head", value=str(saved.get("task", defaults.get("task", "")))).strip()
+    if backend in {"dpa4", "dpa4c"}:
+        model, task = dpa_inputs(m1, m2, backend, saved, f"leaching_{defaults['backend']}")
+    else:
+        model = m1.text_input("Model / checkpoint", value=str(saved.get("model", defaults["model"]))).strip()
+        task = m2.text_input("Task / head", value=str(saved.get("task", defaults.get("task", "")))).strip()
 
     s1, s2, s3, s4 = st.columns(4)
     optimizer_default = str(saved.get("optimizer", defaults.get("optimizer", "bfgs"))).lower()

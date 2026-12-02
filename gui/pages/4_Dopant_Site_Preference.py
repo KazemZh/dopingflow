@@ -12,6 +12,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 import toml
+from gui_config import dpa_model_value
 
 from dopingflow.site_preference import (
     discover_site_preference_targets,
@@ -210,16 +211,16 @@ with st.expander("Configuration & run controls", expanded=False):
         )
         pair_backend = p5.selectbox(
             "MLFF backend",
-            ["mace", "grace", "m3gnet", "uma"],
-            index=["mace", "grace", "m3gnet", "uma"].index(
+            ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"],
+            index=["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"].index(
                 str(pair_saved.get("backend", "mace")).lower()
                 if str(pair_saved.get("backend", "mace")).lower()
-                in ["mace", "grace", "m3gnet", "uma"]
+                in ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"]
                 else "mace"
             ),
         )
         p6, p7, p8 = st.columns(3)
-        pair_model = p6.text_input("Model", value=str(pair_saved.get("model", "small")))
+        pair_model = p6.text_input("Model / checkpoint", value=dpa_model_value(pair_saved.get("model")) if pair_backend in {"dpa4", "dpa4c"} else str(pair_saved.get("model", "small")), key=f"pair_model_{pair_backend}")
         pair_device = p7.selectbox(
             "Device",
             ["cpu", "cuda"],
@@ -242,7 +243,7 @@ with st.expander("Configuration & run controls", expanded=False):
                 step=10,
             )
         )
-        pair_task = p10.text_input("Backend task (optional)", value=str(pair_saved.get("task", "")))
+        pair_task = p10.text_input("Backend task (optional)", value=str(pair_saved.get("task", "")) if pair_saved.get("backend", "mace") == pair_backend else "", key=f"pair_task_{pair_backend}")
 
     mc_saved = dict(section.get("ordering_mc", {}) or {})
     with st.expander("Finite-temperature cation-ordering Monte Carlo", expanded=False):
@@ -335,18 +336,19 @@ with st.expander("Configuration & run controls", expanded=False):
         m10, m11, m12 = st.columns(3)
         mc_backend = m10.selectbox(
             "MC MLFF backend",
-            ["mace", "grace", "m3gnet", "uma"],
-            index=["mace", "grace", "m3gnet", "uma"].index(
+            ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"],
+            index=["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"].index(
                 str(mc_saved.get("backend", "mace")).lower()
                 if str(mc_saved.get("backend", "mace")).lower()
-                in ["mace", "grace", "m3gnet", "uma"]
+                in ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"]
                 else "mace"
             ),
             key="site_mc_backend",
         )
         mc_model = m11.text_input(
-            "MC model",
-            value=str(mc_saved.get("model", "small")),
+            "MC model / checkpoint",
+            value=dpa_model_value(mc_saved.get("model")) if mc_backend in {"dpa4", "dpa4c"} else str(mc_saved.get("model", "small")),
+            key=f"site_mc_model_{mc_backend}",
         )
         mc_device = m12.selectbox(
             "MC device",
