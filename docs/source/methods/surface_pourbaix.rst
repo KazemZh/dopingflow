@@ -65,7 +65,7 @@ comparison and intentionally reproduces the former height-window behavior.
 
 Adsorbate placement and lattice-O protonation have independent side controls.
 
-Surface Pourbaix groups state settings into ``coverage`` (families and percentages), ``placement`` (faces and exposed atoms), ``metal_adsorption`` (H/CO starting sites and poses), and ``sampling`` (symmetry and arrangement limits). Add one ``[surface_pourbaix.adsorbates.NAME]`` table per custom species for its geometry, coverage, binding sites, and reservoir. Existing flat inputs are accepted. Saving in the GUI writes the grouped format.
+Surface Pourbaix groups state settings into ``coverage`` (families and percentages), ``placement`` (faces and exposed atoms), ``metal_adsorption`` (H/CO starting sites and poses), and ``sampling`` (symmetry and arrangement limits). Add one ``[surface_pourbaix.adsorbates.NAME]`` table per custom species for its geometry, coverage, binding sites, and reservoir. Existing flat inputs are accepted by both the GUI and CLI. Saving in the GUI writes the grouped format using the original parameter names; when a mixed input contains both flat and grouped copies of a parameter, the explicit flat value takes precedence.
 
 ``placement_side`` selects the slab face for built-in O*, OH*, H2O*, and
 mixed O*/OH* states, H/CO states, and configured adsorbate molecules.

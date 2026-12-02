@@ -15,6 +15,7 @@ The format loosely follows semantic versioning.
 
 ## [Unreleased]
 ### Fixed
+- Restore missing Surface Pourbaix state-setting pack/unpack helpers, fixing the GUI import failure and normalizing grouped and legacy flat TOML settings before calculation.
 - Prepare real suffix-preserving DPA checkpoint paths for DeePMD's internal Path.resolve(), using cached hardlinks or atomic copies instead of symbolic links to extensionless Hugging Face blobs.
 - A documentation-only DPA4C repository is now an informational skip rather than a failed bulk download; actual catalog and download errors remain visible.
 - DPA model discovery now supports actual repository filenames, including nested .pt paths; missing catalogs no longer prevent other families from downloading. Preserve Hugging Face snapshot suffixes for DeePMD inference.
