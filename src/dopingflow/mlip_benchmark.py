@@ -147,8 +147,9 @@ def jobs(config, root):
         if env not in envs:
             raise ValueError(f"Missing environment mapping: {env}")
         checkpoint = str(model.get("model", ""))
-        if "/" in checkpoint or "\\" in checkpoint or Path(checkpoint).suffix in (".pt", ".pt2", ".model", ".pth"):
-            checkpoint = str((Path(root) / Path(checkpoint).expanduser()).resolve())
+        from dopingflow.dpa_models import is_dpa_model_name
+        if not is_dpa_model_name(checkpoint) and ("/" in checkpoint or "\\" in checkpoint or Path(checkpoint).suffix in (".pt", ".pt2", ".model", ".pth")):
+            checkpoint = str((Path(root) / Path(checkpoint).expanduser()).absolute())
         for device in model.get("devices", config.get("devices", ["cpu"])):
             if device not in ("cpu", "cuda"):
                 raise ValueError("Device must be cpu or cuda")

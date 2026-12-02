@@ -142,3 +142,36 @@ def test_status_sections_orders_latest_without_deleting_history(tmp_path):
     assert status_sections(tmp_path) == [
         ("Environment test", probe, True), ("Benchmark execution", run, False)]
     assert probe.exists() and run.exists()
+
+
+
+def test_catalog_cards_and_multiple_variants(tmp_path):
+    from dopingflow.benchmark_catalog import (initial_cards, default_card, fallback_choices,
+                                               result_name, task_choices, validate_cards)
+    from dopingflow.mlip_benchmark import jobs
+    assert {"small", "medium", "large", "mh-1"} <= set(fallback_choices("mace"))
+    assert "matpes_r2scan" in task_choices("mace", "mh-1")
+    assert "omat" in task_choices("uma", "uma-s-1p2")
+    cards = []
+    for model in ("small", "large", "mh-1"):
+        m = dict(default_card("mace"), model=model, task="omat_pbe" if model=="mh-1" else "",
+                 devices=["cpu","cuda"])
+        m["name"] = result_name(m["backend"],m["model"],m["task"])
+        cards.append(m)
+    validate_cards(cards)
+    config = dict(models=cards,environments={"mace":{"manager":"current"}})
+    assert len(jobs(config,tmp_path)) == 6
+    assert initial_cards(config,[]) == cards
+    assert initial_cards({"models":[]},cards) == []
+    with pytest.raises(ValueError,match="Duplicate"):
+        validate_cards(cards+[cards[0]])
+    with pytest.raises(ValueError,match="at least one"):
+        validate_cards([])
+
+
+def test_dpa_catalog_id_is_not_a_local_path(tmp_path):
+    from dopingflow.mlip_benchmark import jobs
+    model = "hf:dpa4c/subdir/model.pt"
+    config = dict(models=[dict(name="DPA",backend="dpa4c",model=model)],
+                  environments={"dpa4c":{"manager":"current"}})
+    assert jobs(config,tmp_path)[0][0]["model"] == model
