@@ -1084,20 +1084,22 @@ conda create -n dopingflow-dpa python=3.11 pip -y
 conda activate dopingflow-dpa
 python -m pip install -U pip
 python -m pip install -e ".[dpa4,gui]"
+# Optional: prefetch all published materials checkpoints for offline use.
+python -m dopingflow.dpa_models --all
 ```
 
-The `dpa4c` extra installs the same DeePMD-kit/PyTorch dependencies. See the [DeePMD installation guide](https://docs.deepmodeling.org/projects/deepmd/en/latest/getting-started/install.html) for hardware-specific installation. Download a trained energy checkpoint from [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) or [DPA4C-OMat](https://huggingface.co/deepmodelingcommunity/DPA4C-OMat), or supply a validated custom checkpoint. Architecture presets are not pretrained weights. The checkpoint defines the architecture; choose the matching family label.
+The `dpa4c` extra installs the same DeePMD-kit/PyTorch dependencies. See the [DeePMD installation guide](https://docs.deepmodeling.org/projects/deepmd/en/latest/getting-started/install.html) for hardware-specific installation. Choose a versioned pretrained model from [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) or [DPA4C-OMat](https://huggingface.co/deepmodelingcommunity/DPA4C-OMat) in the GUI or TOML. DopingFlow discovers published materials checkpoints, downloads the selected weights on first use and reuses the Hugging Face cache (`HF_HOME` can point to shared HPC storage). Run `python -m dopingflow.dpa_models --list` to see the catalog, or `--backend dpa4c` to prefetch only DPA4C. The `--all` command requires access to both live catalogs. The GUI also supports validated custom local checkpoints. Official materials checkpoints are single-task, so their head is automatic; leave `task` empty. Architecture presets are not pretrained weights. The checkpoint defines the architecture; choose the matching family label.
 
 ```toml
 [scan]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = "" # exact head for multi-task models, otherwise empty
 device = "cpu" # or "cuda"
 gpu_id = 0
 ```
 
-For DPA4C, use `backend = "dpa4c"` and the matching DPA4C checkpoint. Both accept local `.pt` energy checkpoints or compatible `.pt2` exports; absolute paths are recommended. Export for the runtime device; CPU and CUDA .pt2 exports are not interchangeable. Consult the upstream [DPA4](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4.html) and [DPA4C](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4c.html) guides. DopingFlow does not automatically download, freeze, compress or fine-tune models.
+For DPA4C, use `backend = "dpa4c"` and the matching DPA4C checkpoint. Both accept local `.pt` energy checkpoints or compatible `.pt2` exports; absolute paths are recommended. Export for the runtime device; CPU and CUDA .pt2 exports are not interchangeable. Consult the upstream [DPA4](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4.html) and [DPA4C](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4c.html) guides. DopingFlow automatically downloads named official weights, but does not freeze, compress or fine-tune models. Review the upstream model licenses (DPA4-OMat24 is CC BY-NC 4.0) before use. The catalog is for materials models, not the separate OMol molecular releases.
 
 The same options apply to references, screening, relaxation, sequential doping, vacancies (including independent MC search and finalization), site-preference pair scans and ordering MC, surface screening/refinement, segregation, surface-state/Pourbaix screening and leaching. Formation energies, phase diagrams and CCE/composition calibration use the resulting energies. Use identical checkpoints, heads and energy conventions for directly subtracted energies; regenerate references/calibration and affected outputs when switching models. Mixed search/refinement is allowed, but do not subtract energies across models. Prefer separate processes when changing DeePMD CPU/CUDA settings.
 

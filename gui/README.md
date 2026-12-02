@@ -315,7 +315,7 @@ MC command runs.
 
 The MLFF editor is backend-aware: switching backend also switches the associated
 model/task controls. M3GNet uses its default model without a head; GRACE exposes
-only GRACE checkpoints; DPA4/DPA4C expose local DeePMD checkpoints and optional heads; UMA exposes UMA model + task; and MACE exposes the MACE
+only GRACE checkpoints; DPA4/DPA4C expose official versioned checkpoints with automatic single-task head or custom paths; UMA exposes UMA model + task; and MACE exposes the MACE
 model catalogue or a custom checkpoint, with the head field enabled only where
 relevant. Backend-specific model/task values are not reused across backends.
 
@@ -398,4 +398,4 @@ workflows keep the Sphinx guides synchronized.
 
 ## DPA4 / DPA4C in the GUI
 
-Install `pip install -e ".[dpa4,gui]"` (or `.[dpa4c,gui]`). Restart Streamlit after pulling so cached backend choices refresh. Select `dpa4` or `dpa4c` in Input Builder references/scan/relax/vacancies, Staged Vacancy MC search/finalization, Dopant Site Preference pair/ordering MC, Surface Screening/Refinement, Surface Segregation, Surface Pourbaix screening, and Dopant Leaching. Enter an explicit local .pt or device-matched .pt2 energy checkpoint and optional exact head. Save input.toml and run in the environment with DeePMD installed. Independent electronic-structure methods remain unchanged. For corrections use the same reference/calibration checkpoint and head as the structures. See [examples](../examples/dpa_backends/README.md).
+Install `pip install -e ".[dpa4,gui]"` (or `.[dpa4c,gui]`). Restart Streamlit after pulling so cached backend choices refresh. Select `dpa4` or `dpa4c` in Input Builder references/scan/relax/vacancies, Staged Vacancy MC search/finalization, Dopant Site Preference pair/ordering MC, Surface Screening/Refinement, Surface Segregation, Surface Pourbaix screening, and Dopant Leaching. Select an official versioned materials checkpoint from the dropdown; weights download and cache on first use, and the head is automatically single-task. To download all published materials weights ahead of time, run `python -m dopingflow.dpa_models --all` in the same environment. To use a fine-tuned model, select Custom checkpoint path and enter a local .pt or device-matched .pt2 file and its exact head if required. Save input.toml and run in the environment with DeePMD installed. Independent electronic-structure methods remain unchanged. For corrections use the same reference/calibration checkpoint and head as the structures. See [examples](../examples/dpa_backends/README.md).

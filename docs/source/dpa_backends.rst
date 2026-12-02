@@ -7,24 +7,26 @@ DPA4 and DPA4C use the DeePMD-kit ASE calculator for energy, forces and stress. 
    conda activate dopingflow-dpa
    python -m pip install -U pip
    python -m pip install -e ".[dpa4,gui]"
+   # Optional prefetch of both materials model families:
+   python -m dopingflow.dpa_models --all
 
 The ``dpa4c`` extra installs the same dependencies (DeePMD-kit 3.2+ and PyTorch). Follow the upstream hardware-specific installation instructions.
 
 Checkpoint and head selection
 -----------------------------
 
-Download a trained energy model from `DPA4-OMat24 <https://huggingface.co/deepmodelingcommunity/DPA4-OMat24>`_ or `DPA4C-OMat <https://huggingface.co/deepmodelingcommunity/DPA4C-OMat>`_, or use a custom energy checkpoint. Architecture presets are not weights.
+Choose a published, versioned materials checkpoint from `DPA4-OMat24 <https://huggingface.co/deepmodelingcommunity/DPA4-OMat24>`_ or `DPA4C-OMat <https://huggingface.co/deepmodelingcommunity/DPA4C-OMat>`_ using the GUI dropdown or TOML. The catalog discovers actual .pt files; if unavailable it uses the previously cached catalog or known releases. Weights download on first use and are reused through the Hugging Face cache. Set ``HF_HOME`` before downloading if shared HPC storage is desired. Use ``python -m dopingflow.dpa_models --list`` to list choices or ``--backend dpa4c`` to prefetch one family. Bulk prefetch requires access to the live catalog. Architecture presets are not weights; the separate OMol molecular releases are not in this materials catalog. Check the upstream model license before use.
 
 .. code-block:: toml
 
    [scan]
    backend = "dpa4"
-   model = "/absolute/path/to/DPA4-materials.pt"
+   model = "DPA4-Neo-OMat24-v20260805"
    task = ""
    device = "cpu"
    gpu_id = 0
 
-Use ``backend = "dpa4c"`` with a matching DPA4C checkpoint. The checkpoint defines the architecture. Both accept local .pt checkpoints or compatible .pt2 exports. For multi-task checkpoints set ``task`` to the exact DeePMD head; otherwise leave it empty. There is no automatic checkpoint download, compression, export or default model. Export .pt2 for the intended CPU or CUDA device; consult the upstream `DPA4 guide <https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4.html>`_ and `DPA4C guide <https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4c.html>`_.
+Use ``backend = "dpa4c"`` with a matching DPA4C checkpoint. The checkpoint defines the architecture. Both accept local .pt checkpoints or compatible .pt2 exports. For multi-task checkpoints set ``task`` to the exact DeePMD head; otherwise leave it empty. Official single-task weights have an automatic head (empty ``task``). Custom models retain manual head input. Named weights download automatically; compression and export are not automatic. Export .pt2 for the intended CPU or CUDA device; consult the upstream `DPA4 guide <https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4.html>`_ and `DPA4C guide <https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4c.html>`_.
 
 Workflow sections
 -----------------

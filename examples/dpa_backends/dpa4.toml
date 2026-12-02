@@ -1,85 +1,86 @@
 # Merge only the sections/keys needed into an existing input.toml.
-# Replace every example checkpoint path with a real, compatible local energy model.
+# Official versioned materials weights download and cache on first use.
+# List current choices: python -m dopingflow.dpa_models --list
 
 [references]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [scan]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [relax]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [vacancies]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 # Optional independent search settings (used with Monte Carlo)
 mc_backend = "dpa4"
-mc_model = "/absolute/path/to/DPA4-materials.pt"
+mc_model = "DPA4-Neo-OMat24-v20260805"
 mc_task = ""
 mc_device = "cpu"
 mc_gpu_id = 0
 
 [site_preference.pair_scan]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [site_preference.ordering_mc]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [surface.screen]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [surface.refine]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [surface_segregation]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [surface_pourbaix.screen]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0
 
 [leaching]
 backend = "dpa4"
-model = "/absolute/path/to/DPA4-materials.pt"
+model = "DPA4-Neo-OMat24-v20260805"
 task = ""
 device = "cpu"
 gpu_id = 0

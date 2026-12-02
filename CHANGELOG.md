@@ -15,6 +15,7 @@ The format loosely follows semantic versioning.
 
 ## [Unreleased]
 ### Added
+- Official versioned DPA materials checkpoint catalog, GUI model dropdowns with automatic single-task head, cached first-use downloads, and optional bulk prefetch for offline runs.
 - Optional DPA4 and DPA4C DeePMD-kit ASE backends, checkpoint/head selection in MLFF GUI pages, reference and energy-correction provenance, and configuration examples.
 - Surface Pourbaix structure comparison now mirrors the chemistry/coverage groups selected for the current interactive Pourbaix competition by default, while still allowing users to expose all calculated states for inspection.
 - Surface Pourbaix results now support interactive thermodynamic replotting from selected already-calculated chemistry/coverage groups, so users can include or exclude specific protonation/adsorbate coverages without rerunning structure calculations.
