@@ -256,7 +256,7 @@ def analyze(dataset, refs, predictions):
                 f = (np.asarray(p["forces"])-np.asarray(ref["forces"])).ravel().tolist()
                 forces.extend(f)
                 row.update(status="ok", raw_error=e, force_rmse=_rmse(f),
-                           ml_energy=p["energy"]/n, dft_energy=ref["energy"]/n)
+                           ml_energy=p["energy"]/n, dft_energy=ref["energy"]/n, dft_seconds=ref.get("seconds"))
                 for k, (fv, mv) in enumerate(zip(np.asarray(ref["forces"]).ravel(), np.asarray(p["forces"]).ravel())):
                     force_parity.append(dict(name=job["name"], device=job["device"], structure=sid,
                                              component=k, dft=float(fv), ml=float(mv)))
@@ -296,11 +296,17 @@ def pareto(rows, metric="relative_energy_mae"):
             (q[metric] < r[metric] or q["median_seconds"] < r["median_seconds"]) for q in eligible)]
 
 
-def recommend(rows, energy_limit, force_limit, device):
+def recommend(rows, energy_limit, force_limit, device, energy_metric="relative_energy_mae"):
+    if energy_metric not in ("relative_energy_mae", "raw_energy_mae"):
+        raise ValueError("Invalid energy metric")
+    if energy_limit is None and force_limit is None:
+        return None  # Do not recommend a model without an accuracy requirement.
     eligible = [r for r in rows if r["device"] == device and r["complete"]
-                and r["relative_energy_mae"] is not None and r["force_rmse"] is not None
-                and r["median_seconds"] is not None and r["relative_energy_mae"] <= energy_limit
-                and r["force_rmse"] <= force_limit]
+                and r["median_seconds"] is not None
+                and (energy_limit is None or (r.get(energy_metric) is not None
+                     and r[energy_metric] <= energy_limit))
+                and (force_limit is None or (r.get("force_rmse") is not None
+                     and r["force_rmse"] <= force_limit))]
     return min(eligible, key=lambda r: r["median_seconds"], default=None)
 
 
@@ -337,7 +343,7 @@ def run_benchmark(config_path, *, probe=False):
     atomic_json(output / "summary.json", summary)
     atomic_json(output / "pareto.json", pareto(summary))
     _write_csv(output / "summary.csv", summary, list(summary[0]) if summary else [])
-    _write_csv(output / "structures.csv", details, ["name","device","structure","category","atoms","status","seconds","atoms_per_second","raw_error","force_rmse","ml_energy","dft_energy","dft_relative","ml_relative","relative_error","stress_rmse"])
+    _write_csv(output / "structures.csv", details, ["name","device","structure","category","atoms","status","seconds","atoms_per_second","raw_error","force_rmse","ml_energy","dft_energy","dft_relative","ml_relative","relative_error","stress_rmse","dft_seconds"])
     _write_csv(output / "scaling.csv", scaling, ["name","device","structure","category","atoms","seconds","atoms_per_second"])
     _write_csv(output / "force_parity.csv", forces, ["name","device","structure","component","dft","ml"])
     from dopingflow.benchmark_plots import export_plots

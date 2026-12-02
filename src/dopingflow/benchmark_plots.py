@@ -17,7 +17,10 @@ def figures(output):
                           ("raw_energy_mae", "Raw energy MAE (meV/atom)"),
                           ("force_rmse", "Force RMSE (eV/Å)"),
                           ("stress_rmse", "Stress RMSE (GPa)"),
-                          ("median_seconds", "Median evaluation time (s)")):
+                          ("median_seconds", "Median evaluation time (s)"),
+                          ("median_dft_speedup", "Median speedup vs CPU DFT cold SCF")):
+        if metric not in s:
+            continue
         data = s.dropna(subset=[metric])
         if not data.empty:
             result[metric] = px.bar(data, x="name", y=metric, color="device",
@@ -33,7 +36,10 @@ def figures(output):
                       line=dict(color="gray", dash="dash"))
         return fig
     for data, x, y, title, key in [(d,"dft_relative","ml_relative","Relative energy parity (meV/atom)","energy_parity"),
+                                    (d,"dft_energy","ml_energy","Raw energy parity (eV/atom)","raw_energy_parity"),
                                     (f,"dft","ml","Force component parity (eV/Å)","force_parity")]:
+        if x not in data or y not in data:
+            continue
         fig = parity(data, x, y, title)
         if fig is not None:
             result[key] = fig
@@ -50,6 +56,11 @@ def figures(output):
         result["scaling"] = px.line(scale.sort_values("atoms"), x="atoms", y="seconds", color="name",
                                      facet_col="device", markers=True, log_x=True, log_y=True,
                                      title="Supercell scaling (seconds)")
+    if "dft_seconds" in d:
+        baseline = d.dropna(subset=["dft_seconds"]).drop_duplicates("structure")
+        if not baseline.empty:
+            result["dft_timing"] = px.scatter(baseline, x="atoms", y="dft_seconds", hover_data=["structure"],
+                log_y=True, title="CPU DFT cold SCF times (s; imported references have no timing)")
     data = d.dropna(subset=["force_rmse"]).copy()
     if not data.empty:
         data["model_device"] = data.name + " / " + data.device
@@ -58,6 +69,14 @@ def figures(output):
                                                title="Mean per-structure force RMSE (eV/Å)")
         result["force_distribution"] = px.box(data, x="name", y="force_rmse", color="device",
                                              title="Per-structure force RMSE (eV/Å)")
+    if "relative_error" in d:
+        data = d.dropna(subset=["relative_error"]).copy()
+        if not data.empty:
+            data["model_device"] = data.name + " / " + data.device
+            data["abs_relative_error"] = data.relative_error.abs()
+            heat = data.pivot_table(index="model_device", columns="category", values="abs_relative_error", aggfunc="mean")
+            result["energy_heatmap"] = px.imshow(heat, aspect="auto", color_continuous_scale="Viridis",
+                                                  title="Mean absolute relative energy error (meV/atom; includes anchors)")
     return result
 
 

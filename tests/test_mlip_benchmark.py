@@ -71,3 +71,32 @@ def test_plots(tmp_path):
     export_plots(tmp_path)
     assert (tmp_path/"plots"/"pareto_relative_energy_mae.html").is_file()
     assert (tmp_path/"plots"/"category_heatmap.html").is_file()
+
+
+
+def test_force_only_recommendation():
+    row=dict(name="A",device="cpu",complete=True,relative_energy_mae=None,
+             raw_energy_mae=120.,force_rmse=.02,median_seconds=.1)
+    assert recommend([row],None,.1,"cpu") == row
+    assert recommend([row],25.,.1,"cpu") is None
+    assert recommend([row],None,None,"cpu") is None
+    assert recommend([row],125.,.1,"cpu","raw_energy_mae") == row
+
+
+def test_worker_result_resume(tmp_path, monkeypatch):
+    from ase import Atoms
+    from ase.calculators.emt import EMT
+    from dopingflow import benchmark_worker as w
+    import json
+    a=Atoms("Cu2",positions=[[0,0,0],[2.5,0,0]])
+    dataset=[dict(id="a",geometry=geometry(a),scaling=False)]
+    monkeypatch.setattr(w,"build",lambda job: EMT())
+    job=dict(name="A",backend="mace",device="cpu",threads=1,stress=False,
+             warmup_runs=1,timing_repeats=2,resume=True)
+    w.run(job,dataset,tmp_path)
+    first=json.loads((tmp_path/"results.json").read_text())
+    assert first["a"]["status"]=="ok"
+    assert len(first["a"]["timing_samples"])==2
+    monkeypatch.setattr(w,"evaluate",lambda *a: pytest.fail("Must reuse cached evaluation"))
+    w.run(job,dataset,tmp_path)
+    assert json.loads((tmp_path/"results.json").read_text())==first

@@ -24,3 +24,5 @@ Output contains summary.csv/json, structures.csv, force_parity.csv, scaling.csv,
 This first release covers single-point benchmarking and scaling, not geometry optimization, vacancy/formation energies, parallel resource scheduling, automatic model application to other stages or memory profiling.
 
 The GUI's Auto-detect Conda environments button lists installed environment prefixes; copy the relevant name or prefix to each mapping. The CLI returns a nonzero exit status for incomplete predictions/references while preserving results. GPU timing requires correct device selection; the probe verifies visible CUDA availability for GPU workers, not actual utilization.
+
+For a dataset with only one structure per composition, select `None` for the GUI energy requirement and use force accuracy; raw energy may be selected explicitly, with caution about model energy offsets. The GUI displays a suggested relaxation configuration without changing the existing workflow.

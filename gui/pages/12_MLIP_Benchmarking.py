@@ -153,14 +153,24 @@ rows = json.loads((output/"summary.json").read_text())
 st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
 st.dataframe(rows, use_container_width=True)
 a,b,c = st.columns(3)
-elimit = a.number_input("Maximum relative energy MAE (meV/atom)", min_value=0.,value=25.)
-flimit = b.number_input("Maximum force RMSE (eV/Å)", min_value=0.,value=.1,format="%.3f")
+energy_choice = a.selectbox("Energy requirement", ["Relative energy MAE", "Raw energy MAE", "None"])
+energy_metric = "raw_energy_mae" if energy_choice=="Raw energy MAE" else "relative_energy_mae"
+elimit = a.number_input("Maximum energy MAE (meV/atom)", min_value=0.,value=25.,disabled=energy_choice=="None")
+require_force = b.checkbox("Require force accuracy",value=True)
+flimit = b.number_input("Maximum force RMSE (eV/Å)", min_value=0.,value=.1,format="%.3f",disabled=not require_force)
 device = c.selectbox("Recommendation device", ["cpu","cuda"])
-best = recommend(rows, elimit, flimit, device)
+best = recommend(rows, None if energy_choice=="None" else elimit, flimit if require_force else None, device, energy_metric)
 if best:
     st.success(f"Fastest qualifying model: {best['name']} ({best['median_seconds']:.4g} s/evaluation)")
+    manifest = output/"benchmark_config.json"
+    if manifest.exists():
+        model = next((m for m in json.loads(manifest.read_text()).get("models",[]) if m["name"]==best["name"]),None)
+        if model:
+            st.code(toml.dumps({"relax":dict(backend=model["backend"],model=model.get("model",""),
+                task=model.get("task",""),device=device,gpu_id=model.get("gpu_id",0))}),language="toml")
+            st.caption("Example relaxation settings; copy manually and use the selected model's environment. This does not modify other workflow stages.")
 else:
-    st.info("No complete model meets both thresholds.")
+    st.info("No complete model meets the selected accuracy requirements. For a singleton composition, use force accuracy or raw energy with caution.")
 for key, fig in figures(output).items():
     st.plotly_chart(fig,use_container_width=True, key="benchmark_plot_"+key)
     file = output/"plots"/(key+".html")
