@@ -524,3 +524,12 @@ Use `extraction_energy_eV` first as the model-consistent structural retention
 metric. Use `dissolution_potential_V_SHE/RHE` and `deltaG_leach_eV` only
 when the aqueous species, electron count, standard potential, activity, and
 potential scale are chemically consistent across the structures being compared.
+
+
+DPA4 and DPA4C
+---------------
+
+The shared ASE calculator supports ``dpa4`` and ``dpa4c`` with a local energy
+checkpoint and optional head. See :doc:`../dpa_backends`. Validate the model
+for the relevant bulk references, surface configurations and molecular species
+before computing thermodynamic differences.

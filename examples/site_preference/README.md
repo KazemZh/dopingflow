@@ -118,3 +118,6 @@ The results area has four views:
 
 For structure-level plots, only the selected structure is shown. Energetic rankings include
 only structures with the same composition, structure type, and oxygen-vacancy count.
+
+
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Use a matching local checkpoint and preserve consistent energy references.

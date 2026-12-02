@@ -78,6 +78,11 @@ Supported backends:
 - **UMA**
 - **MACE**
 - **GRACE**
+- **DPA4**
+- **DPA4C**
+
+Both DPA backends use an explicit DeePMD energy checkpoint and support the
+ASE optimizer route (see :doc:`../dpa_backends`).
 
 The backend is used as an ASE calculator, and relaxation is carried out using
 an ASE optimizer.

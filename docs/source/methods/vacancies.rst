@@ -360,8 +360,8 @@ Final relaxation and ranking
 ----------------------------
 
 Within a fixed parent and fixed vacancy count, candidates are ranked by the
-appropriate stage energy. The final calculator may be M3GNet, UMA, MACE, or
-GRACE. Typical MACE settings are::
+appropriate stage energy. The final calculator may be M3GNet, UMA, MACE, GRACE, DPA4, or DPA4C.
+The search calculator can also use either DPA family; see :doc:`../dpa_backends`. Typical MACE settings are::
 
    backend = "mace"
    model = "mh-1"

@@ -77,3 +77,6 @@ as `In: surface | Sb: subsurface` describe positions inherited naturally from
 the slab cut.
 
 All successfully refined terminations are kept by default.
+
+
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Use a matching local checkpoint and preserve consistent energy references.

@@ -80,6 +80,10 @@ Supported backends include:
 - ``uma``
 - ``mace``
 - ``grace``
+- ``dpa4``
+- ``dpa4c``
+
+For DPA checkpoint and head selection, see :doc:`../dpa_backends`.
 
 Supported optimizers include:
 

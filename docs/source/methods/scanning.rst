@@ -101,6 +101,12 @@ Supported backends include:
   - graph neural network models for atomistic simulations (if installed)
   - experimental integration
 
+- ``dpa4`` and ``dpa4c``:
+
+  - DeePMD-kit energy models via ASE, with CPU/CUDA execution
+  - explicit local .pt or device-matched .pt2 checkpoint; optional head
+  - see :doc:`../dpa_backends`
+
 Model selection is controlled via ``[scan].model``.
 
 MACE-MH example using the existing ``[scan]`` parameters:
@@ -128,7 +134,8 @@ Notes:
   blank ``task`` with ``mh-1`` is resolved to the compatible ``omat_pbe`` head.
 - The available MACE aliases are discovered from the installed ``mace-torch``
   package. A local checkpoint path can be used instead of an alias.
-- Models are typically downloaded and cached automatically on first use.
+- Models are typically downloaded and cached automatically on first use, except
+  DPA4/DPA4C, which require an explicit local checkpoint.
 
 +----------+-----------+--------+----------------------+------------------+
 | Backend  | Framework | GPU    | Strength             | Notes            |
@@ -140,6 +147,10 @@ Notes:
 | mace     | PyTorch   | Yes    | Fast, scalable       | Best for scan    |
 +----------+-----------+--------+----------------------+------------------+
 | grace    | PyTorch   | Yes    | Advanced GNN         | Experimental     |
++----------+-----------+--------+----------------------+------------------+
+| dpa4     | DeePMD    | Yes    | Accuracy-oriented    | Local checkpoint |
++----------+-----------+--------+----------------------+------------------+
+| dpa4c    | DeePMD    | Yes    | Throughput-oriented  | Local checkpoint |
 +----------+-----------+--------+----------------------+------------------+
 
 
@@ -267,6 +278,10 @@ Backend-specific behavior:
 - ``grace``:
   - PyTorch-based (if available)
   - performance depends on model implementation
+
+- ``dpa4`` / ``dpa4c``:
+  - DeePMD-kit with PyTorch; checkpoint reused per worker
+  - use an export compatible with the runtime device
 
 Parallel execution:
 
