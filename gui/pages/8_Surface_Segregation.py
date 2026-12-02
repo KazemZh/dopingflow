@@ -593,8 +593,8 @@ with st.expander("Configuration & run controls", expanded=True):
 
     st.caption(
         {
-            "dpa4": "DPA4: local DeePMD energy checkpoint; optional head.",
-            "dpa4c": "DPA4C: local DeePMD energy checkpoint; optional head.",
+            "dpa4": "DPA4: official pretrained checkpoint (automatic download) or custom checkpoint.",
+            "dpa4c": "DPA4C: official pretrained checkpoint (automatic download) or custom checkpoint.",
             "m3gnet": "M3GNet: default pretrained model; no task/head.",
             "grace": "GRACE: choose a GRACE checkpoint; no separate task/head.",
             "uma": "UMA: choose both a foundation model and its task.",

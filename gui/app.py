@@ -29,7 +29,9 @@ from gui_config import (
     UMA_MODEL_CHOICES,
     UMA_TASK_CHOICES,
     GRACE_MODEL_CHOICES,
-    dpa_model_value,
+    dpa_model_input,
+    dpa_head_input,
+    dpa_inputs,
 )
 from io_project import ProjectIndex
 from view_structure import show_structure, structure_viewer_controls
@@ -521,11 +523,7 @@ if tab == "Input Builder":
                 )
 
             elif selected_backend in {"dpa4", "dpa4c"}:
-                cfg_edit["references"]["model"] = st.text_input(
-                    f"{selected_backend.upper()} checkpoint (.pt / .pt2)",
-                    value=dpa_model_value(cfg_edit["references"].get("model")),
-                    key=f"references_model_{selected_backend}",
-                ).strip()
+                cfg_edit["references"]["model"] = dpa_model_input(st, selected_backend, cfg_edit["references"].get("model"), "references")
 
             elif selected_backend == "grace":
                 current_model = str(
@@ -563,11 +561,7 @@ if tab == "Input Builder":
                     key="references_task_mace",
                 )
             elif selected_backend in {"dpa4", "dpa4c"}:
-                cfg_edit["references"]["task"] = st.text_input(
-                    "DeePMD head (optional)",
-                    value=str(cfg_edit["references"].get("task", "")) if dpa_model_value(cfg_edit["references"].get("model")) else "",
-                    key=f"references_task_{selected_backend}",
-                ).strip()
+                cfg_edit["references"]["task"] = dpa_head_input(st, selected_backend, cfg_edit["references"]["model"], cfg_edit["references"].get("task"), "references")
             else:
                 cfg_edit["references"]["task"] = st.text_input(
                     "task",
@@ -1202,7 +1196,7 @@ if tab == "Input Builder":
             elif scan_backend == "mace":
                 st.info("Uses MACE foundation models. The model is loaded once and reused during scan.")
             elif scan_backend in {"dpa4", "dpa4c"}:
-                st.info("Uses DeePMD-kit and an explicit energy checkpoint.")
+                st.info("Uses DeePMD-kit with automatic pretrained checkpoint downloads or custom paths.")
             else:
                 st.info("Uses GRACE foundation models. Task is not used.")
 
@@ -1269,18 +1263,9 @@ if tab == "Input Builder":
                 )
 
         elif scan_backend in {"dpa4", "dpa4c"}:
-            with colBM:
-                cfg_edit["scan"]["model"] = st.text_input(
-                    f"{scan_backend.upper()} checkpoint (.pt / .pt2)",
-                    value=dpa_model_value(cfg_edit["scan"].get("model")),
-                    key=f"scan_model_{scan_backend}",
-                ).strip()
-            with colBT:
-                cfg_edit["scan"]["task"] = st.text_input(
-                    "DeePMD head (optional)",
-                    value=str(cfg_edit["scan"].get("task", "")) if dpa_model_value(cfg_edit["scan"].get("model")) else "",
-                    key=f"scan_task_{scan_backend}",
-                ).strip()
+            cfg_edit["scan"]["model"], cfg_edit["scan"]["task"] = dpa_inputs(
+                colBM, colBT, scan_backend, cfg_edit["scan"], "scan"
+            )
         else:  # grace
             grace_models = [
                 "GRACE-1L-OMAT",
@@ -1740,11 +1725,7 @@ if tab == "Input Builder":
                 )
 
             elif relax_backend in {"dpa4", "dpa4c"}:
-                cfg_edit["relax"]["model"] = st.text_input(
-                    f"{relax_backend.upper()} checkpoint (.pt / .pt2)",
-                    value=dpa_model_value(cfg_edit["relax"].get("model")),
-                    key=f"relax_model_{relax_backend}",
-                ).strip()
+                cfg_edit["relax"]["model"] = dpa_model_input(st, relax_backend, cfg_edit["relax"].get("model"), "relax")
 
             elif relax_backend == "grace":
                 current_model = str(cfg_edit["relax"].get("model", "GRACE-1L-OMAT")).strip()
@@ -1779,11 +1760,7 @@ if tab == "Input Builder":
                     key="relax_task_mace",
                 )
             elif relax_backend in {"dpa4", "dpa4c"}:
-                cfg_edit["relax"]["task"] = st.text_input(
-                    "DeePMD head (optional)",
-                    value=str(cfg_edit["relax"].get("task", "")) if dpa_model_value(cfg_edit["relax"].get("model")) else "",
-                    key=f"relax_task_{relax_backend}",
-                ).strip()
+                cfg_edit["relax"]["task"] = dpa_head_input(st, relax_backend, cfg_edit["relax"]["model"], cfg_edit["relax"].get("task"), "relax")
             else:
                 cfg_edit["relax"]["task"] = ""
                 st.text_input(
@@ -3088,16 +3065,7 @@ if tab == "Input Builder":
                 index=UMA_TASK_CHOICES.index(current_task), key="vac_uma_task"
             )
         elif vac["backend"] in {"dpa4", "dpa4c"}:
-            vac["model"] = st.text_input(
-                "DeePMD checkpoint (.pt / .pt2)",
-                value=dpa_model_value(vac.get("model")),
-                key=f"vac_model_{vac['backend']}",
-            ).strip()
-            vac["task"] = st.text_input(
-                "DeePMD head (optional)",
-                value=str(vac.get("task", "")) if vac["model"] else "",
-                key=f"vac_task_{vac['backend']}",
-            ).strip()
+            vac["model"], vac["task"] = dpa_inputs(st, st, vac["backend"], vac, "vac")
         elif vac["backend"] == "grace":
             current_model = str(vac.get("model", "GRACE-1L-OMAT"))
             if current_model not in GRACE_MODEL_CHOICES:

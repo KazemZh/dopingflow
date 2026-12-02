@@ -135,9 +135,16 @@ def normalize_backend_config(
         )
 
     if backend in {"dpa4", "dpa4c"}:
+        from dopingflow.dpa_models import is_dpa_model_name
+        if is_dpa_model_name(model):
+            if not is_dpa_model_name(model, backend):
+                raise ValueError(f"[{section_name}].model belongs to a different DPA family.")
+            if task:
+                raise ValueError(f"[{section_name}].task must be empty for official single-task DPA materials models.")
+            return backend, model, ""
         if model in {"", "default"} or Path(model).suffix.lower() not in {".pt", ".pt2"}:
             raise ValueError(
-                f"[{section_name}].model must be an explicit DeePMD .pt or .pt2 "
+                f"[{section_name}].model must be an official versioned DPA model name or an explicit DeePMD .pt or .pt2 "
                 f"energy checkpoint path for backend='{backend}'."
             )
         return backend, str(Path(model).expanduser()), task
@@ -373,7 +380,8 @@ def build_ase_calculator(
         backend, model, task = normalize_backend_config(
             backend=backend, model=model, task=task, section_name="calculator"
         )
-        checkpoint = Path(model).expanduser().resolve()
+        from dopingflow.dpa_models import resolve_dpa_checkpoint
+        checkpoint = resolve_dpa_checkpoint(model).resolve()
         if not checkpoint.is_file():
             raise FileNotFoundError(f"{backend} checkpoint not found: {checkpoint}")
         if device not in {"cpu", "cuda"}:

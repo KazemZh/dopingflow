@@ -124,3 +124,47 @@ def test_real_checkpoint_energy_forces_and_stress(backend):
     assert np.isfinite(atoms.get_stress()).all()
     BFGS(atoms, logfile=None).run(fmax=0.1, steps=2)
     assert np.isfinite(atoms.get_potential_energy())
+
+
+def test_official_model_alias(monkeypatch, tmp_path):
+    from dopingflow.dpa_models import resolve_dpa_checkpoint
+    model = "DPA4-Neo-OMat24-v20260805"
+    assert normalize_backend_config(backend="dpa4", model=model, task="", section_name="scan") == ("dpa4", model, "")
+    with pytest.raises(ValueError, match="different DPA family"):
+        normalize_backend_config(backend="dpa4c", model=model, task="", section_name="scan")
+    with pytest.raises(ValueError, match="single-task"):
+        normalize_backend_config(backend="dpa4", model=model, task="fake", section_name="scan")
+    checkpoint = tmp_path / (model + ".pt")
+    checkpoint.write_bytes(b"test")
+    calls = []
+    def download(**kwargs):
+        calls.append(kwargs)
+        if kwargs.get("local_files_only"):
+            raise FileNotFoundError()
+        return str(checkpoint)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=download))
+    assert resolve_dpa_checkpoint(model) == checkpoint
+    assert calls == [
+        {"repo_id": "deepmodelingcommunity/DPA4-OMat24", "filename": model + ".pt", "local_files_only": True},
+        {"repo_id": "deepmodelingcommunity/DPA4-OMat24", "filename": model + ".pt"},
+    ]
+    assert resolve_dpa_checkpoint(str(checkpoint)) == checkpoint
+
+
+def test_catalog_discovers_published_variants(monkeypatch, tmp_path):
+    from dopingflow import dpa_models
+    model = "DPA4C-Neo-OMat24-v20260819"
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=lambda: SimpleNamespace(
+        model_info=lambda *args, **kwargs: SimpleNamespace(siblings=[
+            SimpleNamespace(rfilename=model + ".pt"),
+            SimpleNamespace(rfilename=model + ".json"),
+            SimpleNamespace(rfilename="unrelated.pt"),
+        ])
+    )))
+    dpa_models.get_dpa_model_choices.cache_clear()
+    try:
+        assert dpa_models.get_dpa_model_choices("dpa4c") == (model,)
+        assert dpa_models.default_dpa_model("dpa4c", (model,)) == model
+    finally:
+        dpa_models.get_dpa_model_choices.cache_clear()

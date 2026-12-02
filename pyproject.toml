@@ -53,11 +53,13 @@ grace = [
 # Both DPA descriptor families use the same optional DeePMD runtime.
 dpa4 = [
   "deepmd-kit[torch]>=3.2.0",
+  "huggingface_hub>=0.23",
   "ase>=3.22",
 ]
 
 dpa4c = [
   "deepmd-kit[torch]>=3.2.0",
+  "huggingface_hub>=0.23",
   "ase>=3.22",
 ]
 

@@ -12,7 +12,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 import toml
-from gui_config import dpa_model_value
+from gui_config import dpa_model_input, dpa_head_input
 
 from dopingflow.site_preference import (
     discover_site_preference_targets,
@@ -220,7 +220,10 @@ with st.expander("Configuration & run controls", expanded=False):
             ),
         )
         p6, p7, p8 = st.columns(3)
-        pair_model = p6.text_input("Model / checkpoint", value=dpa_model_value(pair_saved.get("model")) if pair_backend in {"dpa4", "dpa4c"} else str(pair_saved.get("model", "small")), key=f"pair_model_{pair_backend}")
+        if pair_backend in {"dpa4", "dpa4c"}:
+            pair_model = dpa_model_input(p6, pair_backend, pair_saved.get("model") if pair_saved.get("backend") == pair_backend else "", "pair")
+        else:
+            pair_model = p6.text_input("Model / checkpoint", value=str(pair_saved.get("model", "small")), key=f"pair_model_{pair_backend}")
         pair_device = p7.selectbox(
             "Device",
             ["cpu", "cuda"],
@@ -243,7 +246,10 @@ with st.expander("Configuration & run controls", expanded=False):
                 step=10,
             )
         )
-        pair_task = p10.text_input("Backend task (optional)", value=str(pair_saved.get("task", "")) if pair_saved.get("backend", "mace") == pair_backend else "", key=f"pair_task_{pair_backend}")
+        if pair_backend in {"dpa4", "dpa4c"}:
+            pair_task = dpa_head_input(p10, pair_backend, pair_model, pair_saved.get("task") if pair_saved.get("backend") == pair_backend else "", "pair")
+        else:
+            pair_task = p10.text_input("Backend task (optional)", value=str(pair_saved.get("task", "")) if pair_saved.get("backend", "mace") == pair_backend else "", key=f"pair_task_{pair_backend}")
 
     mc_saved = dict(section.get("ordering_mc", {}) or {})
     with st.expander("Finite-temperature cation-ordering Monte Carlo", expanded=False):
@@ -345,16 +351,12 @@ with st.expander("Configuration & run controls", expanded=False):
             ),
             key="site_mc_backend",
         )
-        mc_model = m11.text_input(
-            "MC model / checkpoint",
-            value=dpa_model_value(mc_saved.get("model")) if mc_backend in {"dpa4", "dpa4c"} else str(mc_saved.get("model", "small")),
-            key=f"site_mc_model_{mc_backend}",
-        )
-        mc_task = st.text_input(
-            "MC task / head (optional)",
-            value=str(mc_saved.get("task", "")) if mc_saved.get("backend", "mace") == mc_backend else "",
-            key=f"site_mc_task_{mc_backend}",
-        )
+        if mc_backend in {"dpa4", "dpa4c"}:
+            mc_model = dpa_model_input(m11, mc_backend, mc_saved.get("model") if mc_saved.get("backend") == mc_backend else "", "site_mc")
+            mc_task = dpa_head_input(st, mc_backend, mc_model, mc_saved.get("task") if mc_saved.get("backend") == mc_backend else "", "site_mc")
+        else:
+            mc_model = m11.text_input("MC model / checkpoint", value=str(mc_saved.get("model", "small")), key=f"site_mc_model_{mc_backend}")
+            mc_task = st.text_input("MC task / head (optional)", value=str(mc_saved.get("task", "")) if mc_saved.get("backend", "mace") == mc_backend else "", key=f"site_mc_task_{mc_backend}")
         mc_device = m12.selectbox(
             "MC device",
             ["cpu", "cuda"],

@@ -112,7 +112,8 @@ def _backend_package_version(backend: str) -> str:
 
 
 def _model_checkpoint_sha256(model: str, root: Path | None = None) -> str | None:
-    path = Path(str(model)).expanduser()
+    from dopingflow.dpa_models import resolve_dpa_checkpoint
+    path = resolve_dpa_checkpoint(str(model))
     if not path.is_absolute() and root is not None:
         path = root / path
     return _file_sha256(path) if path.is_file() else None

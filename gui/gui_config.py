@@ -416,24 +416,52 @@ DEFAULTS = {
 
 
 def dpa_model_value(value):
-    """Preserve DeePMD checkpoint paths, not another backend's model alias."""
+    """Preserve official model names and custom checkpoint paths."""
+    from dopingflow.dpa_models import is_dpa_model_name
     value = str(value or "").strip()
-    return value if value.lower().endswith((".pt", ".pt2")) else ""
+    return value if is_dpa_model_name(value) or value.lower().endswith((".pt", ".pt2")) else ""
+
+
+def dpa_model_input(column, backend, value, key_prefix):
+    from dopingflow.dpa_models import default_dpa_model, get_dpa_model_choices, is_dpa_model_name
+    current = dpa_model_value(value)
+    if is_dpa_model_name(current) and not is_dpa_model_name(current, backend):
+        current = ""
+    choices = get_dpa_model_choices(backend)
+    if is_dpa_model_name(current, backend) and current not in choices:
+        choices = (*choices, current)
+    custom = "Custom checkpoint path…"
+    options = [*choices, custom]
+    selected = current if current in choices else (custom if current else default_dpa_model(backend, choices))
+    selected = column.selectbox(
+        f"{backend.upper()} checkpoint", options, index=options.index(selected),
+        key=f"{key_prefix}_{backend}_catalog",
+        help="Official versioned materials checkpoint. Downloaded and cached on first use.",
+    )
+    if selected != custom:
+        return selected
+    return column.text_input(
+        "Custom checkpoint (.pt / .pt2)", value=current if current not in choices else "",
+        key=f"{key_prefix}_{backend}_custom",
+        help="Use a trusted local energy checkpoint. A .pt2 export must match the runtime device.",
+    ).strip()
+
+
+def dpa_head_input(column, backend, model, value, key_prefix):
+    from dopingflow.dpa_models import is_dpa_model_name
+    if is_dpa_model_name(model, backend):
+        column.selectbox("DeePMD head", ["Single task (automatic)"],
+                         key=f"{key_prefix}_{backend}_single_head", disabled=True)
+        return ""
+    return column.text_input(
+        "DeePMD head (optional)", value=str(value or ""),
+        key=f"{key_prefix}_{backend}_custom_head",
+        help="Leave blank for a single-task model; otherwise enter its exact custom head.",
+    ).strip()
 
 
 def dpa_inputs(model_column, task_column, backend, saved, key_prefix):
-    """Render a DPA checkpoint and optional multi-task head without importing DeePMD."""
     same_backend = str(saved.get("backend", "")).lower() == backend
-    model = model_column.text_input(
-        f"{backend.upper()} checkpoint (.pt / .pt2)",
-        value=dpa_model_value(saved.get("model")) if same_backend else "",
-        key=f"{key_prefix}_{backend}_model",
-        help="Local energy-model checkpoint path; .pt2 must match the runtime device.",
-    ).strip()
-    task = task_column.text_input(
-        "DeePMD head (optional)",
-        value=str(saved.get("task", "")) if same_backend else "",
-        key=f"{key_prefix}_{backend}_task",
-        help="Leave blank for a single-head model; otherwise enter its exact head.",
-    ).strip()
+    model = dpa_model_input(model_column, backend, saved.get("model") if same_backend else "", key_prefix)
+    task = dpa_head_input(task_column, backend, model, saved.get("task") if same_backend else "", key_prefix)
     return model, task

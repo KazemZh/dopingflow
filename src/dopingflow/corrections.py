@@ -907,7 +907,8 @@ def backend_signature_from_reference(
         signature["model_checkpoint_sha256"] = stored_checkpoint_hash
     model_path_value = str(ref.get("model", "")).strip()
     if model_path_value and not stored_checkpoint_hash:
-        checkpoint = Path(model_path_value).expanduser()
+        from dopingflow.dpa_models import resolve_dpa_checkpoint
+        checkpoint = resolve_dpa_checkpoint(model_path_value)
         if not checkpoint.is_absolute() and root is not None:
             checkpoint = root / checkpoint
         if checkpoint.is_file():
@@ -943,7 +944,8 @@ def backend_runtime_provenance(
         "backend_package": package_name,
         "backend_package_version": package_version,
     }
-    checkpoint = Path(str(model)).expanduser()
+    from dopingflow.dpa_models import resolve_dpa_checkpoint
+    checkpoint = resolve_dpa_checkpoint(str(model))
     if not checkpoint.is_absolute() and root is not None:
         checkpoint = root / checkpoint
     if checkpoint.is_file():
