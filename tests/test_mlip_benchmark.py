@@ -100,3 +100,27 @@ def test_worker_result_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(w,"evaluate",lambda *a: pytest.fail("Must reuse cached evaluation"))
     w.run(job,dataset,tmp_path)
     assert json.loads((tmp_path/"results.json").read_text())==first
+
+
+
+def test_timing_without_dft_and_coverage_plot(tmp_path):
+    from ase import Atoms
+    from dopingflow.mlip_benchmark import _write_csv
+    from dopingflow.benchmark_plots import figures
+    r = dict(id="a", geometry=geometry(Atoms("Cu")), scaling=False, category="bulk")
+    pred = {"a":dict(status="ok", energy=-1., forces=[[0.,0.,0.]], seconds=.12, stress=None)}
+    details, rows, scaling, force = analyze([r], {}, [(dict(name="A",device="cpu"),pred)])
+    assert rows[0]["ml_success_count"] == 1
+    assert rows[0]["median_seconds"] == .12
+    assert rows[0]["matched"] == 0
+    assert rows[0]["force_rmse"] is None
+    assert not rows[0]["complete"]
+    assert recommend(rows,None,.1,"cpu") is None
+    _write_csv(tmp_path/"summary.csv",rows,list(rows[0]))
+    _write_csv(tmp_path/"structures.csv",details,["name","device","structure","category","atoms","status","seconds","ml_energy","force_rmse","relative_error","dft_energy","dft_seconds","dft_relative","ml_relative"])
+    _write_csv(tmp_path/"scaling.csv",scaling,["name","device","atoms","seconds"])
+    _write_csv(tmp_path/"force_parity.csv",force,["name","device","structure","dft","ml"])
+    plots=figures(tmp_path)
+    assert "coverage" in plots
+    assert "median_seconds" in plots
+    assert "force_rmse" not in plots

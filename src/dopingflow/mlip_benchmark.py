@@ -235,6 +235,7 @@ def analyze(dataset, refs, predictions):
     for job, pred in predictions:
         raw, relative, forces, stresses, times, speedups = [], [], [], [], [], []
         matched = 0
+        successful = 0
         for r in dataset:
             sid, n = r["id"], len(r["geometry"]["numbers"])
             p, ref = pred.get(sid, {}), refs.get(sid, {})
@@ -248,7 +249,9 @@ def analyze(dataset, refs, predictions):
             if r["scaling"]:
                 scaling.append(base)
                 continue
-            row = dict(base, status="no DFT reference")
+            successful += 1
+            times.append(p["seconds"])
+            row = dict(base, status="no DFT reference", ml_energy=p["energy"]/n)
             if ref.get("status") == "ok":
                 matched += 1
                 e = (p["energy"]-ref["energy"])*1000/n
@@ -274,11 +277,10 @@ def analyze(dataset, refs, predictions):
                     row["stress_rmse"] = _rmse(s)
                 if ref.get("seconds") and p["seconds"]:
                     speedups.append(ref["seconds"]/p["seconds"])
-                times.append(p["seconds"])
             details.append(row)
         import statistics
         summary.append(dict(name=job["name"], device=job["device"], matched=matched,
-                            reference_count=expected, dataset_count=len(regular),
+                            reference_count=expected, dataset_count=len(regular), ml_success_count=successful,
                             complete=matched == expected == len(regular),
                             raw_energy_mae=_mae(raw), raw_energy_rmse=_rmse(raw),
                             relative_energy_mae=_mae(relative), relative_energy_rmse=_rmse(relative),

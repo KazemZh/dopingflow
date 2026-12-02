@@ -13,11 +13,18 @@ def figures(output):
     result = {}
     if s.empty:
         return result
+    if "ml_success_count" in s:
+        coverage = s.melt(id_vars=["name","device"], value_vars=["dataset_count","ml_success_count","matched"],
+                          var_name="coverage_type", value_name="structures")
+        coverage["coverage_type"] = coverage["coverage_type"].map({
+            "dataset_count":"Requested", "ml_success_count":"ML succeeded", "matched":"Matched DFT"})
+        result["coverage"] = px.bar(coverage, x="name", y="structures", color="coverage_type",
+                                    facet_col="device", barmode="group", title="Benchmark calculation coverage")
     for metric, title in (("relative_energy_mae", "Relative energy MAE (meV/atom)"),
                           ("raw_energy_mae", "Raw energy MAE (meV/atom)"),
                           ("force_rmse", "Force RMSE (eV/Å)"),
                           ("stress_rmse", "Stress RMSE (GPa)"),
-                          ("median_seconds", "Median evaluation time (s)"),
+                          ("median_seconds", "Median ML evaluation time (s; successful structures)"),
                           ("median_dft_speedup", "Median speedup vs CPU DFT cold SCF")):
         if metric not in s:
             continue

@@ -149,15 +149,47 @@ st.subheader("4. Results")
 for filename in ("probe_status.json","status.json"):
     if (output/filename).exists():
         st.markdown("**" + filename + "**")
-        st.dataframe(json.loads((output/filename).read_text()), use_container_width=True)
+        status_rows = json.loads((output/filename).read_text())
+        st.dataframe(status_rows, use_container_width=True)
+        for i, worker in enumerate(status_rows):
+            if worker.get("returncode") or worker.get("incomplete"):
+                st.warning(f"{worker['name']} / {worker['device']}: {worker.get('error') or 'Incomplete or failed worker; see log below.'}")
+                with st.expander(f"Worker log: {filename} — {worker['name']} / {worker['device']} ({i+1})"):
+                    logpath = Path(worker.get("log", ""))
+                    if logpath.is_file():
+                        with logpath.open("rb") as handle:
+                            handle.seek(max(0, logpath.stat().st_size - 24000))
+                            st.code(handle.read().decode("utf-8", errors="replace"))
+                        st.caption(str(logpath))
+                    else:
+                        st.info("Worker did not create a log. Check environment mapping.")
 if not (output/"summary.json").exists():
     st.info("Run a benchmark to view results.")
     st.stop()
 rows = json.loads((output/"summary.json").read_text())
 st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
 st.dataframe(rows, use_container_width=True)
+refs_file = output/"dft_reference.json"
+if refs_file.exists():
+    refs = json.loads(refs_file.read_text())
+    valid_refs = sum(r.get("status")=="ok" for r in refs.values())
+    if not valid_refs:
+        st.error("No valid DFT reference results. Accuracy plots cannot be calculated. Check reference mode, imported labels or GPAW worker logs.")
+    errors = [{"structure":k,"error":v.get("error","missing")} for k,v in refs.items() if v.get("status")!="ok"]
+    if errors:
+        with st.expander("DFT structure errors"):
+            st.dataframe(errors, use_container_width=True)
+if not any((r.get("ml_success_count", r.get("matched", 0)) or 0) > 0 for r in rows):
+    st.warning("No successful ML predictions are recorded in this summary. Check worker logs; older summaries may omit successful predictions without DFT.")
+detail_file = output/"structures.csv"
+if detail_file.exists():
+    with st.expander("Per-structure results and errors"):
+        st.dataframe(pd.read_csv(detail_file), use_container_width=True)
+relative_available = any(r.get("relative_count",0)>0 for r in rows)
+if not relative_available:
+    st.info("Relative energy accuracy is unavailable: at least two successfully matched structures with the same composition are needed. Force and raw energy comparisons do not require multiple structures.")
 a,b,c = st.columns(3)
-energy_choice = a.selectbox("Energy requirement", ["Relative energy MAE", "Raw energy MAE", "None"])
+energy_choice = a.selectbox("Energy requirement", ["Relative energy MAE", "Raw energy MAE", "None"], index=0 if relative_available else 2)
 energy_metric = "raw_energy_mae" if energy_choice=="Raw energy MAE" else "relative_energy_mae"
 elimit = a.number_input("Maximum energy MAE (meV/atom)", min_value=0.,value=25.,disabled=energy_choice=="None")
 require_force = b.checkbox("Require force accuracy",value=True)
@@ -174,8 +206,12 @@ if best:
                 task=model.get("task",""),device=device,gpu_id=model.get("gpu_id",0))}),language="toml")
             st.caption("Example relaxation settings; copy manually and use the selected model's environment. This does not modify other workflow stages.")
 else:
-    st.info("No complete model meets the selected accuracy requirements. For a singleton composition, use force accuracy or raw energy with caution.")
-for key, fig in figures(output).items():
+    st.info("No complete model meets the selected accuracy requirements. Review coverage and errors above; plots are independent of these thresholds.")
+st.subheader("5. Benchmark plots")
+plot_set = figures(output)
+if not plot_set:
+    st.warning("No plottable metrics are available. Review the per-structure results and worker logs above. Rerun older benchmarks to generate the new coverage and timing summaries.")
+for key, fig in plot_set.items():
     st.plotly_chart(fig,use_container_width=True, key="benchmark_plot_"+key)
     file = output/"plots"/(key+".html")
     if file.exists():
