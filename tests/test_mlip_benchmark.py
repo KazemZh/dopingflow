@@ -47,3 +47,27 @@ def test_dataset_and_relative_metrics(tmp_path):
     _,rows,_,_=analyze(ds,refs,[(dict(name="A",device="cpu"),pred)])
     assert not rows[0]["complete"]
     assert recommend(rows,1,.1,"cpu") is None
+
+
+
+def test_worker_command_and_log(tmp_path):
+    from dopingflow.environments import run_worker
+    log=tmp_path/"platform.log"
+    assert run_worker({"manager":"current"},tmp_path,"platform",[],log)==0
+    assert log.read_text().strip()
+
+
+def test_plots(tmp_path):
+    from dopingflow.mlip_benchmark import _write_csv
+    from dopingflow.benchmark_plots import export_plots
+    row=dict(name="A",device="cpu",matched=2,reference_count=2,complete=True,
+             raw_energy_mae=1.,relative_energy_mae=.1,force_rmse=.02,stress_rmse=None,median_seconds=.1)
+    _write_csv(tmp_path/"summary.csv",[row],list(row))
+    row=dict(name="A",device="cpu",structure="a",category="pristine",force_rmse=.02,dft_relative=0.,ml_relative=0.)
+    _write_csv(tmp_path/"structures.csv",[row],list(row))
+    _write_csv(tmp_path/"force_parity.csv",[dict(name="A",device="cpu",structure="a",dft=0.,ml=.01)],
+               ["name","device","structure","dft","ml"])
+    _write_csv(tmp_path/"scaling.csv",[],["name","device","atoms","seconds"])
+    export_plots(tmp_path)
+    assert (tmp_path/"plots"/"pareto_relative_energy_mae.html").is_file()
+    assert (tmp_path/"plots"/"category_heatmap.html").is_file()

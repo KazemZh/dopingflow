@@ -65,5 +65,7 @@ def export_plots(output):
     output = Path(output)
     folder = output / "plots"
     folder.mkdir(exist_ok=True)
+    for old in folder.glob("*.html"):
+        old.unlink()
     for name, fig in figures(output).items():
         fig.write_html(folder / (name + ".html"), include_plotlyjs=True)

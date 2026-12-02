@@ -1,6 +1,7 @@
 """Launch isolated calculator processes from a single controlling environment."""
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -59,3 +60,13 @@ def run_worker(spec: dict, root: Path, module: str, arguments: list[str], log: P
     with log.open("w", encoding="utf-8") as handle:
         return subprocess.run(cmd, cwd=root, env=env, stdout=handle,
                               stderr=subprocess.STDOUT, check=False).returncode
+
+
+def discover_conda_environments() -> list[str]:
+    """List existing environments without activating or installing anything."""
+    conda = os.environ.get("CONDA_EXE") or shutil.which("conda")
+    if not conda:
+        return []
+    result = subprocess.run([conda, "env", "list", "--json"], capture_output=True,
+                            text=True, check=True, timeout=30)
+    return list(json.loads(result.stdout).get("envs", []))

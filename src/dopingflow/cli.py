@@ -521,5 +521,10 @@ def mlip_benchmark_cmd(
     typer.echo(f"Benchmark output: {output}")
     for row in status:
         typer.echo(f"{row['name']} / {row['device']}: exit={row['returncode']}  {row.get('error', '')}  {row['log']}")
-    if any(row["returncode"] != 0 for row in status):
+    if any(row["returncode"] != 0 or row.get("incomplete", False) for row in status):
         raise typer.Exit(1)
+    if not probe:
+        rows = json.loads((output / "summary.json").read_text())
+        if any(not row["complete"] for row in rows):
+            typer.echo("Incomplete DFT or ML coverage; review summary and worker logs.", err=True)
+            raise typer.Exit(1)

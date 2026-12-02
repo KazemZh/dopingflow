@@ -79,7 +79,7 @@ def _read(path):
 
 def make_dataset(config, root):
     root = Path(root)
-    source = (root / config["structures"]).expanduser().resolve()
+    source = (root / Path(config["structures"]).expanduser()).resolve()
     records, references = [], {}
     dft = config.get("dft", {})
     mode = dft.get("mode", "import")
@@ -87,7 +87,7 @@ def make_dataset(config, root):
         raise ValueError("DFT mode must be import, run or hybrid")
     external = {}
     if dft.get("reference_file") and mode != "run":
-        for _, _, a in _read((root / dft["reference_file"]).expanduser().resolve()):
+        for _, _, a in _read((root / Path(dft["reference_file"]).expanduser()).resolve()):
             key = _identity(geometry(a))
             label = _labels(a)
             if label is not None:
@@ -108,6 +108,8 @@ def make_dataset(config, root):
             label = external.get(key) if dft.get("reference_file") else _labels(a)
             if label is not None:
                 references[sid] = label
+    if first is None:
+        raise ValueError("No benchmark structures found")
     for repeat in config.get("scaling_repeats", []):
         if len(repeat) != 3 or any(type(x) is not int or x < 1 for x in repeat):
             raise ValueError("Each scaling repeat must contain three positive integers")
@@ -162,7 +164,7 @@ def jobs(config, root):
 
 def _job_dir(output, job, env):
     label = re.sub(r"[^a-zA-Z0-9_-]+", "_", job["name"])[:60]
-    return output / "workers" / (label + "-" + job["device"] + "-" + digest([job, env])[:12])
+    return output / "workers" / (label + "-" + job["device"] + "-" + digest([{k: v for k, v in job.items() if k != "resume"}, env])[:12])
 
 
 def launch(job, env, root, output, dataset, probe=False):
@@ -180,7 +182,10 @@ def launch(job, env, root, output, dataset, probe=False):
                           [str(request), str(target)] + (["--probe"] if probe else []),
                           log, threads=job["threads"], device=job["device"], gpu_id=job["gpu_id"])
         result = json.loads((folder / "results.json").read_text()) if not probe and (folder / "results.json").exists() else {}
+        expected = 0 if probe else len(dataset)
+        succeeded = sum(v.get("status") == "ok" for v in result.values())
         return result, dict(name=job["name"], device=job["device"], returncode=code, log=str(log),
+                            expected=expected, succeeded=succeeded, incomplete=succeeded < expected,
                             metadata=str(target / "metadata.json"))
     except Exception as exc:
         return {}, dict(name=job["name"], device=job["device"], returncode=-1, log=str(log),
@@ -303,7 +308,7 @@ def run_benchmark(config_path, *, probe=False):
     path = Path(config_path).resolve()
     root = path.parent
     config = load_config(path)
-    output = (root / config.get("output_dir", "00_mlip_benchmark")).resolve()
+    output = (root / Path(config.get("output_dir", "00_mlip_benchmark")).expanduser()).resolve()
     output.mkdir(parents=True, exist_ok=True)
     selected = jobs(config, root)
     if probe:
@@ -314,6 +319,7 @@ def run_benchmark(config_path, *, probe=False):
         return output
     dataset, refs = make_dataset(config, root)
     atomic_json(output / "dataset.json", dataset)
+    atomic_json(output / "benchmark_config.json", config)
     statuses, predictions = [], []
     missing = [r for r in dataset if not r["scaling"] and r["id"] not in refs]
     if missing and config.get("dft", {}).get("mode", "import") != "import":

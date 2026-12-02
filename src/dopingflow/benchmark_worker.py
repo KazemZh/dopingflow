@@ -135,9 +135,14 @@ def run(job, dataset, output, probe=False):
     output.mkdir(parents=True, exist_ok=True)
     start = time.perf_counter()
     calc = build(job)
+    # A CUDA label is meaningful only if the runtime exposes a CUDA device.
+    if job["device"] == "cuda" and job["backend"] in ("m3gnet", "grace"):
+        import tensorflow as tf
+        if not tf.config.list_logical_devices("GPU"):
+            raise RuntimeError("CUDA requested but no TensorFlow GPU is visible")
     init_seconds = time.perf_counter() - start
     meta = metadata(job)
-    signature = digest([job, meta])
+    signature = digest([{k: v for k, v in job.items() if k != "resume"}, meta])
     atomic_json(output / "metadata.json", dict(job=job, metadata=meta, signature=signature,
                                               initialization_seconds=init_seconds))
     if probe:

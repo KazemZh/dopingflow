@@ -9,6 +9,7 @@ import toml
 
 from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark
 from dopingflow.benchmark_plots import figures
+from dopingflow.environments import discover_conda_environments
 
 st.set_page_config(page_title="MLIP Benchmarking", layout="wide")
 st.title("MLIP Benchmarking & Model Selection")
@@ -41,30 +42,43 @@ env_rows = []
 for name in (*BACKENDS,"dft"):
     default = "dopingflow-dpa" if name.startswith("dpa") else f"dopingflow-{name}"
     e = cfg.get("environments",{}).get(name, {"manager":"conda","name":default})
-    env_rows.append(dict(key=name, manager=e.get("manager","current"),
+    manager = e.get("manager","current")
+    env_rows.append(dict(key=name, manager="conda-prefix" if manager=="conda" and e.get("prefix") else manager,
                          target=e.get("name",e.get("python",e.get("prefix","")))))
 env_df = st.data_editor(pd.DataFrame(env_rows), hide_index=True, num_rows="fixed",
     column_config={"key":st.column_config.TextColumn(disabled=True),
-                   "manager":st.column_config.SelectboxColumn(options=["conda","venv","current"])},
+                   "manager":st.column_config.SelectboxColumn(options=["conda","conda-prefix","venv","current"])},
     key="benchmark_envs")
-st.caption("Conda: enter environment name; venv: enter full Python executable path; current: uses this GUI's Python. DPA4 and DPA4C may share an environment.")
+st.caption("Conda: environment name; conda-prefix: full environment directory; venv: full Python executable path; current: GUI Python. DPA4/DPA4C may share an environment.")
+if st.button("Auto-detect Conda environments"):
+    try:
+        st.session_state["benchmark_detected_envs"] = discover_conda_environments()
+    except Exception as exc:
+        st.warning(str(exc))
+if "benchmark_detected_envs" in st.session_state:
+    if st.session_state["benchmark_detected_envs"]:
+        st.code("\n".join(st.session_state["benchmark_detected_envs"]))
+        st.caption("Use these names or full prefixes in the environment mapping above.")
+    else:
+        st.info("No Conda environments detected; enter paths manually.")
 st.subheader("3. Models and timing")
 models = cfg.get("models")
 if models is None:
-    models = default_models
+    models = [dict(m, gpu_id=0) for m in default_models]
 else:
     models = [dict(name=m["name"],backend=m["backend"],model=m.get("model",""),task=m.get("task",""),
-                   environment=m.get("environment",m["backend"]),device=device)
+                   environment=m.get("environment",m["backend"]),device=device,gpu_id=m.get("gpu_id",0))
               for m in models for device in m.get("devices",cfg.get("devices",["cpu"]))]
 table = st.data_editor(pd.DataFrame(models), num_rows="dynamic", hide_index=True,
     column_config={"backend":st.column_config.SelectboxColumn(options=list(BACKENDS)),
                    "environment":st.column_config.SelectboxColumn(options=list(BACKENDS)),
-                   "device":st.column_config.SelectboxColumn(options=["cpu","cuda"])}, key="benchmark_models")
+                   "device":st.column_config.SelectboxColumn(options=["cpu","cuda"]),
+                   "gpu_id":st.column_config.NumberColumn("GPU index",min_value=0,step=1)}, key="benchmark_models")
 a,b,c = st.columns(3)
 threads = a.number_input("CPU threads per worker", min_value=1, value=int(cfg.get("cpu_threads",1)))
 warmup = b.number_input("Warm-up calls", min_value=0, value=int(cfg.get("warmup_runs",2)))
 repeats = c.number_input("Timed calls", min_value=1, value=int(cfg.get("timing_repeats",5)))
-gpu = a.number_input("GPU index within visible allocation", min_value=0, value=0)
+a.caption("GPU index is relative to the scheduler-visible allocation.")
 stress = b.checkbox("Include stress (periodic cells)", cfg.get("stress",False))
 resume = c.checkbox("Reuse completed results", cfg.get("resume",True))
 scale = st.text_input("Optional supercell repeats of first structure; separate with semicolons",
@@ -73,9 +87,9 @@ scale = st.text_input("Optional supercell repeats of first structure; separate w
 def save():
     envs = {}
     for r in env_df.to_dict("records"):
-        e = {"manager":r["manager"]}
+        e = {"manager":"conda" if r["manager"]=="conda-prefix" else r["manager"]}
         if r["manager"] != "current":
-            e["name" if r["manager"]=="conda" else "python"] = str(r["target"])
+            e[{"conda":"name","conda-prefix":"prefix","venv":"python"}[r["manager"]]] = str(r["target"])
         envs[r["key"]] = e
     combined = {}
     for r in table.fillna("").to_dict("records"):
@@ -83,7 +97,7 @@ def save():
         if not name:
             continue
         m = {k:str(r[k]) for k in ("name","backend","model","task","environment")}
-        m["gpu_id"] = int(gpu)
+        m["gpu_id"] = int(r.get("gpu_id") or 0)
         if name in combined:
             old = combined[name]
             if any(old[k] != m[k] for k in m):
@@ -113,8 +127,17 @@ if action:
         save()
         if action != "save":
             with st.spinner("Running isolated workers. See worker logs in output directory."):
-                run_benchmark(path, probe=action=="probe")
-        st.success(f"{action.capitalize()} completed. Check individual worker status below.")
+                result_dir = run_benchmark(path, probe=action=="probe")
+            status = json.loads((result_dir/("probe_status.json" if action=="probe" else "status.json")).read_text())
+            incomplete = any(r["returncode"] or r.get("incomplete") for r in status)
+            if action=="run":
+                incomplete = incomplete or any(not r["complete"] for r in json.loads((result_dir/"summary.json").read_text()))
+            if incomplete:
+                st.warning("Finished with incomplete results. Inspect worker logs and coverage below.")
+            else:
+                st.success("All selected workers completed.")
+        else:
+            st.success("Configuration saved.")
     except Exception as exc:
         st.exception(exc)
 output = (path.parent / output_dir).resolve()
@@ -139,7 +162,7 @@ if best:
 else:
     st.info("No complete model meets both thresholds.")
 for key, fig in figures(output).items():
-    st.plotly_chart(fig,use_container_width=True)
+    st.plotly_chart(fig,use_container_width=True, key="benchmark_plot_"+key)
     file = output/"plots"/(key+".html")
     if file.exists():
         st.download_button("Download interactive plot",file.read_bytes(),file_name=file.name,key=key)

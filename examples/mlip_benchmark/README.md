@@ -22,3 +22,5 @@ Set category in EXTXYZ frame metadata to group by e.g. pristine/doped/vacancy. S
 Output contains summary.csv/json, structures.csv, force_parity.csv, scaling.csv, pareto.json, status.json, dataset.json, DFT labels, per-worker logs/cache/metadata and plots. Individual failed workers do not stop other models. A probe loads calculators but does not prove element support or DFT convergence. Inspect status and logs; failed predictions can be retried.
 
 This first release covers single-point benchmarking and scaling, not geometry optimization, vacancy/formation energies, parallel resource scheduling, automatic model application to other stages or memory profiling.
+
+The GUI's Auto-detect Conda environments button lists installed environment prefixes; copy the relevant name or prefix to each mapping. The CLI returns a nonzero exit status for incomplete predictions/references while preserving results. GPU timing requires correct device selection; the probe verifies visible CUDA availability for GPU workers, not actual utilization.
