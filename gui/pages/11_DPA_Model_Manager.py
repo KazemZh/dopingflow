@@ -12,7 +12,7 @@ if importlib.util.find_spec("huggingface_hub") is None or importlib.util.find_sp
     st.stop()
 
 from dopingflow.dpa_models import (
-    REPOS, cached_dpa_checkpoint, get_dpa_model_choices, prefetch_dpa_models,
+    REPOS, PrefetchError, cached_dpa_checkpoint, get_dpa_model_choices, prefetch_dpa_models,
 )
 
 st.info("After installing the DPA runtime, prefetch both official materials catalogs using the button below or the download command. Selected weights also download automatically on first use. Check model licenses and available disk space before downloading all weights.")
@@ -27,6 +27,8 @@ if st.button("Download all checkpoints in selected families", type="primary"):
         bar.progress(completed / total, text=f"{completed}/{total}: {model}")
     try:
         downloaded = prefetch_dpa_models(families, progress=report)
+    except PrefetchError as exc:
+        st.error(f"Download incomplete: {exc}. {len(exc.downloaded)} checkpoints available; cached files are retained.")
     except Exception as exc:
         st.error(f"Download incomplete: {exc}. Cached files are retained; retry to resume.")
     else:
@@ -34,7 +36,10 @@ if st.button("Download all checkpoints in selected families", type="primary"):
 
 rows = []
 for backend in REPOS:
-    for model in get_dpa_model_choices(backend):
+    choices = get_dpa_model_choices(backend)
+    if not choices:
+        st.warning(f"{backend}: no published or cached .pt checkpoints found in {REPOS[backend]}.")
+    for model in choices:
         path = cached_dpa_checkpoint(model)
         rows.append({"Backend": backend, "Checkpoint": model,
                      "Cached": "Yes" if path else "No", "Head": "Single task (automatic)"})

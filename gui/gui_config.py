@@ -432,7 +432,9 @@ def dpa_model_input(column, backend, value, key_prefix):
         choices = (*choices, current)
     custom = "Custom checkpoint path…"
     options = [*choices, custom]
-    selected = current if current in choices else (custom if current else default_dpa_model(backend, choices))
+    selected = current if current in choices else (custom if current or not choices else default_dpa_model(backend, choices))
+    if not choices:
+        column.warning("No published or cached .pt checkpoints found for this family. Refresh the DPA Model Manager or use a custom local checkpoint.")
     selected = column.selectbox(
         f"{backend.upper()} checkpoint", options, index=options.index(selected),
         key=f"{key_prefix}_{backend}_catalog",

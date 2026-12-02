@@ -11,7 +11,7 @@ import logging
 import os
 import re
 from functools import lru_cache
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 log = logging.getLogger(__name__)
 REPOS = {
@@ -21,14 +21,36 @@ REPOS = {
 _FALLBACK = {
     "dpa4": tuple(f"DPA4-{size}-OMat24-v20260805" for size in
                   ("Nano", "Mini", "Neo", "Air", "Plus")),
-    "dpa4c": ("DPA4C-Mini-OMat24-v20260819",),
+    "dpa4c": (),  # No guessed filenames: discover actual published weights.
 }
 
 
+def _checkpoint_location(model: str) -> tuple[str, str] | None:
+    """Map old aliases and qualified repository filenames to an exact .pt file."""
+    model = str(model)
+    match = re.fullmatch(r"(DPA4C?)-[A-Za-z0-9][A-Za-z0-9._-]*", model)
+    if match and not model.lower().endswith((".pt", ".pt2")):
+        return match[1].lower(), model + ".pt"
+    match = re.fullmatch(r"hf:(dpa4c?)/(.+)", model)
+    if match:
+        filename = match[2]
+        parts = filename.split("/")
+        if (all(part not in ("", ".", "..") for part in parts)
+                and "\\" not in filename and filename.endswith(".pt")):
+            return match[1], filename
+    return None
+
+
 def is_dpa_model_name(model: str, backend: str | None = None) -> bool:
-    """Only recognize versioned, official materials-model identifiers."""
-    match = re.fullmatch(r"(DPA4C?)-[A-Za-z0-9-]+-OMat(?:24)?-v[0-9]{8}", str(model))
-    return bool(match and (backend is None or match[1].lower() == backend))
+    location = _checkpoint_location(model)
+    return bool(location and (backend is None or location[0] == backend))
+
+
+def _model_identifier(backend: str, filename: str) -> str:
+    stem = PurePosixPath(filename).stem
+    if "/" not in filename and _checkpoint_location(stem) == (backend, filename):
+        return stem
+    return f"hf:{backend}/{filename}"
 
 
 def _catalog_path(backend: str) -> Path:
@@ -38,11 +60,17 @@ def _catalog_path(backend: str) -> Path:
 def _remote_choices(backend: str) -> tuple[str, ...]:
     from huggingface_hub import HfApi
     info = HfApi().model_info(REPOS[backend], timeout=10)
-    names = {Path(item.rfilename).stem for item in info.siblings or []
-             if "/" not in item.rfilename and item.rfilename.endswith(".pt")
-             and is_dpa_model_name(Path(item.rfilename).stem, backend)}
+    files = [item.rfilename for item in info.siblings or []]
+    names = {_model_identifier(backend, filename) for filename in files
+             if filename.endswith(".pt")}
+    names = {name for name in names if is_dpa_model_name(name, backend)}
     if not names:
-        raise RuntimeError(f"No supported .pt weights found in {REPOS[backend]}")
+        listing = ", ".join(files[:30]) or "(empty repository listing)"
+        raise RuntimeError(
+            f"No .pt checkpoints published in {REPOS[backend]}. "
+            f"Repository files: {listing}. Device-specific .pt2 exports "
+            "are not automatically downloaded."
+        )
     return tuple(sorted(names))
 
 
@@ -59,7 +87,7 @@ def get_dpa_model_choices(backend: str) -> tuple[str, ...]:
                           if is_dpa_model_name(n, backend))
         except (OSError, ValueError, TypeError):
             names = ()
-        return tuple(sorted(set(names) | set(_FALLBACK[backend])))
+        return names or _FALLBACK[backend]
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(names))
@@ -73,7 +101,7 @@ def default_dpa_model(backend: str, choices: tuple[str, ...]) -> str:
         matching = [n for n in choices if n.startswith(f"{backend.upper()}-{size}-")]
         if matching:
             return max(matching)
-    return choices[0]
+    return choices[0] if choices else ""
 
 
 def resolve_dpa_checkpoint(model: str) -> Path:
@@ -81,26 +109,38 @@ def resolve_dpa_checkpoint(model: str) -> Path:
     if not is_dpa_model_name(model):
         return Path(model).expanduser()
     from huggingface_hub import hf_hub_download
-    backend = model.split("-", 1)[0].lower()
-    kwargs = {"repo_id": REPOS[backend], "filename": model + ".pt"}
+    backend, filename = _checkpoint_location(model)
+    kwargs = {"repo_id": REPOS[backend], "filename": filename}
     try:
         path = hf_hub_download(**kwargs, local_files_only=True)
     except Exception:
         log.info("Downloading official checkpoint %s", model)
         path = hf_hub_download(**kwargs)
-    return Path(path).resolve()
+    # HF snapshot files are often symlinks to extensionless blobs; DeePMD
+    # needs the original .pt suffix for backend detection.
+    return Path(path).absolute()
+
+
+class PrefetchError(RuntimeError):
+    def __init__(self, failures: dict[str, str], downloaded: dict[str, Path]):
+        self.failures = failures
+        self.downloaded = downloaded
+        super().__init__("; ".join(f"{key}: {value}" for key, value in failures.items()))
 
 
 def prefetch_dpa_models(backends=None, *, progress=None) -> dict[str, Path]:
-    """Download all published materials checkpoints for the requested families.
-
-    Require live catalogs for bulk prefetch, so a partial fallback list cannot
-    be mistaken for a complete installation. Already cached weights are reused.
-    """
+    """Download each available family independently; report incomplete results."""
     families = tuple(REPOS if backends is None else backends)
-    catalog = {backend: _remote_choices(backend) for backend in families}
+    catalog = {}
+    failures = {}
+    for backend in families:
+        try:
+            catalog[backend] = _remote_choices(backend)
+        except Exception as exc:
+            failures[backend] = str(exc)
     total = sum(len(names) for names in catalog.values())
     result = {}
+    completed = 0
     for backend, names in catalog.items():
         path = _catalog_path(backend)
         try:
@@ -110,11 +150,17 @@ def prefetch_dpa_models(backends=None, *, progress=None) -> dict[str, Path]:
             pass
         for model in names:
             if progress is not None:
-                progress(model, len(result), total)
-            result[model] = resolve_dpa_checkpoint(model)
+                progress(model, completed, total)
+            try:
+                result[model] = resolve_dpa_checkpoint(model)
+            except Exception as exc:
+                failures[model] = str(exc)
+            completed += 1
             if progress is not None:
-                progress(model, len(result), total)
+                progress(model, completed, total)
     get_dpa_model_choices.cache_clear()
+    if failures:
+        raise PrefetchError(failures, result)
     return result
 
 
@@ -123,8 +169,8 @@ def cached_dpa_checkpoint(model: str) -> Path | None:
     if not is_dpa_model_name(model):
         return None
     from huggingface_hub import try_to_load_from_cache
-    backend = model.split("-", 1)[0].lower()
-    result = try_to_load_from_cache(REPOS[backend], model + ".pt")
+    backend, filename = _checkpoint_location(model)
+    result = try_to_load_from_cache(REPOS[backend], filename)
     if isinstance(result, str) and Path(result).is_file():
         return Path(result)
     return None
@@ -143,12 +189,21 @@ def main() -> None:
     families = [args.backend] if args.backend else list(REPOS)
     if args.list:
         for backend in families:
-            for model in get_dpa_model_choices(backend):
+            names = get_dpa_model_choices(backend)
+            if not names:
+                print(f"{backend}: no published or cached .pt checkpoints found", flush=True)
+            for model in names:
                 print(model, flush=True)
         return
     def report(model, completed, total):
         print(f"[{completed}/{total}] {model}", flush=True)
-    for model, path in prefetch_dpa_models(families, progress=report).items():
+    try:
+        downloaded = prefetch_dpa_models(families, progress=report)
+    except PrefetchError as exc:
+        for model, path in exc.downloaded.items():
+            print(f"{model}: {path}", flush=True)
+        parser.exit(1, f"Download incomplete ({len(exc.downloaded)} available): {exc}\n")
+    for model, path in downloaded.items():
         print(f"{model}: {path}", flush=True)
 
 

@@ -14,6 +14,9 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### Fixed
+- DPA model discovery now supports actual repository filenames, including nested .pt paths; missing catalogs no longer prevent other families from downloading. Preserve Hugging Face snapshot suffixes for DeePMD inference.
+
 ### Added
 - Single-command DPA installer (`python install_dpa.py`) installs both materials checkpoint catalogs after pip completes; DPA Model Manager GUI page shows cache status and provides bulk downloads. Standard pip extras retain first-use downloading.
 - Official versioned DPA materials checkpoint catalog, GUI model dropdowns with automatic single-task head, cached first-use downloads, and optional bulk prefetch for offline runs.

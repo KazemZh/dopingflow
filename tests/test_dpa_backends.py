@@ -159,12 +159,13 @@ def test_catalog_discovers_published_variants(monkeypatch, tmp_path):
         model_info=lambda *args, **kwargs: SimpleNamespace(siblings=[
             SimpleNamespace(rfilename=model + ".pt"),
             SimpleNamespace(rfilename=model + ".json"),
-            SimpleNamespace(rfilename="unrelated.pt"),
+            SimpleNamespace(rfilename="release/model.pt"),
+            SimpleNamespace(rfilename="frozen.pt2"),
         ])
     )))
     dpa_models.get_dpa_model_choices.cache_clear()
     try:
-        assert dpa_models.get_dpa_model_choices("dpa4c") == (model,)
+        assert dpa_models.get_dpa_model_choices("dpa4c") == (model, "hf:dpa4c/release/model.pt")
         assert dpa_models.default_dpa_model("dpa4c", (model,)) == model
     finally:
         dpa_models.get_dpa_model_choices.cache_clear()
@@ -200,3 +201,36 @@ def test_prefetch_both_families(monkeypatch, tmp_path):
     assert set(result) == {n[0] for n in names.values()}
     assert events[-1][1:] == (2, 2)
     assert all(dpa_models._catalog_path(b).is_file() for b in names)
+
+
+def test_catalog_filename_and_snapshot_suffix(monkeypatch, tmp_path):
+    from dopingflow import dpa_models
+    model = "hf:dpa4c/release/model.pt"
+    blob = tmp_path / "extensionless_blob"
+    blob.touch()
+    snapshot = tmp_path / "model.pt"
+    snapshot.symlink_to(blob)
+    calls = []
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        hf_hub_download=lambda **kw: calls.append(kw) or str(snapshot)))
+    assert dpa_models.is_dpa_model_name(model, "dpa4c")
+    assert not dpa_models.is_dpa_model_name("hf:dpa4c/../model.pt")
+    assert dpa_models.resolve_dpa_checkpoint(model) == snapshot
+    assert calls[0]["filename"] == "release/model.pt"
+    assert normalize_backend_config(backend="dpa4c", model=model, task="", section_name="scan") == ("dpa4c", model, "")
+
+
+def test_prefetch_continues_if_one_catalog_unavailable(monkeypatch, tmp_path):
+    from dopingflow import dpa_models
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    model = "DPA4-Neo-OMat24-v20260805"
+    def catalog(backend):
+        if backend == "dpa4c":
+            raise RuntimeError("no published weights")
+        return (model,)
+    monkeypatch.setattr(dpa_models, "_remote_choices", catalog)
+    monkeypatch.setattr(dpa_models, "resolve_dpa_checkpoint", lambda name: tmp_path / (name + ".pt"))
+    with pytest.raises(dpa_models.PrefetchError) as err:
+        dpa_models.prefetch_dpa_models()
+    assert model in err.value.downloaded
+    assert "dpa4c" in err.value.failures
