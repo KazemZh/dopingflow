@@ -81,7 +81,7 @@ Supported backends:
 - **DPA4**
 - **DPA4C**
 
-Both DPA backends use an explicit DeePMD energy checkpoint and support the
+Both DPA backends accept official model names or custom DeePMD checkpoints and support the
 ASE optimizer route (see :doc:`../dpa_backends`).
 
 The backend is used as an ASE calculator, and relaxation is carried out using

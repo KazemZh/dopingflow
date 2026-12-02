@@ -104,7 +104,7 @@ Supported backends include:
 - ``dpa4`` and ``dpa4c``:
 
   - DeePMD-kit energy models via ASE, with CPU/CUDA execution
-  - explicit local .pt or device-matched .pt2 checkpoint; optional head
+  - official model name or local .pt/device-matched .pt2; optional custom head
   - see :doc:`../dpa_backends`
 
 Model selection is controlled via ``[scan].model``.
@@ -134,8 +134,8 @@ Notes:
   blank ``task`` with ``mh-1`` is resolved to the compatible ``omat_pbe`` head.
 - The available MACE aliases are discovered from the installed ``mace-torch``
   package. A local checkpoint path can be used instead of an alias.
-- Models are typically downloaded and cached automatically on first use, except
-  DPA4/DPA4C, which require an explicit local checkpoint.
+- Official models are downloaded and cached automatically on first use,
+  including versioned DPA4/DPA4C materials models.
 
 +----------+-----------+--------+----------------------+------------------+
 | Backend  | Framework | GPU    | Strength             | Notes            |
@@ -148,9 +148,9 @@ Notes:
 +----------+-----------+--------+----------------------+------------------+
 | grace    | PyTorch   | Yes    | Advanced GNN         | Experimental     |
 +----------+-----------+--------+----------------------+------------------+
-| dpa4     | DeePMD    | Yes    | Accuracy-oriented    | Local checkpoint |
+| dpa4     | DeePMD    | Yes    | Accuracy-oriented    | Auto/custom      |
 +----------+-----------+--------+----------------------+------------------+
-| dpa4c    | DeePMD    | Yes    | Throughput-oriented  | Local checkpoint |
+| dpa4c    | DeePMD    | Yes    | Throughput-oriented  | Auto/custom      |
 +----------+-----------+--------+----------------------+------------------+
 
 

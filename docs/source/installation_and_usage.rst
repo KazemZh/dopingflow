@@ -21,6 +21,7 @@ Examples::
    pip install -e ".[mace]"
    pip install -e ".[grace]"
    pip install -e ".[dpa4]"   # or .[dpa4c]; same DeePMD runtime
+   python -m dopingflow.dpa_models --all  # optional prefetch of both materials families
    pip install -e ".[m3gnet]"
    pip install -e ".[uma]"
    pip install -e ".[alignn]"

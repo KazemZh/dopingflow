@@ -120,4 +120,4 @@ For structure-level plots, only the selected structure is shown. Energetic ranki
 only structures with the same composition, structure type, and oxygen-vacancy count.
 
 
-For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Use a matching local checkpoint and preserve consistent energy references.
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Choose an official versioned model (automatic download) or a matching custom checkpoint and preserve consistent energy references.

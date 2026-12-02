@@ -55,4 +55,4 @@ occupancy-derived effective PMF/free-energy preference, not the old static two-s
 segregation energy.
 
 
-For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Use a matching local checkpoint and preserve consistent energy references.
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Choose an official versioned model (automatic download) or a matching custom checkpoint and preserve consistent energy references.

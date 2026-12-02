@@ -143,7 +143,7 @@ backend changes, so values from one backend are not carried into another one:
 - ``m3gnet``: uses ``model = "default"`` and no task/head;
 - ``grace``: shows a GRACE-model dropdown and disables task/head;
 - ``uma``: shows a UMA-model dropdown plus a UMA task dropdown;
-- ``dpa4`` / ``dpa4c``: local DeePMD energy checkpoint and optional exact head
+- ``dpa4`` / ``dpa4c``: official checkpoint dropdown with automatic head or custom local checkpoint
   (see :doc:`../dpa_backends`);
 - ``mace``: shows the available MACE model catalogue (plus a custom-checkpoint
   option). A head field is shown only for multi-head/custom checkpoints; for

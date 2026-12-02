@@ -389,7 +389,7 @@ and accuracy for each slab and reference molecule.
 DPA4 and DPA4C
 ---------------
 
-The shared ASE calculator supports ``dpa4`` and ``dpa4c`` with a local energy
-checkpoint and optional head. See :doc:`../dpa_backends`. Validate the model
+The shared ASE calculator supports ``dpa4`` and ``dpa4c`` with an automatically downloaded official materials model or local energy
+checkpoint and optional custom head. See :doc:`../dpa_backends`. Validate the model
 for the relevant bulk references, surface configurations and molecular species
 before computing thermodynamic differences.
