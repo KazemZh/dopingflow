@@ -7,7 +7,7 @@ import pandas as pd
 import streamlit as st
 import toml
 
-from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark
+from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status_sections
 from dopingflow.benchmark_plots import figures
 from dopingflow.environments import discover_conda_environments
 
@@ -144,29 +144,50 @@ if action:
             st.success("Configuration saved.")
     except Exception as exc:
         st.exception(exc)
-output = (path.parent / output_dir).resolve()
+output = (path.parent / Path(output_dir).expanduser()).resolve()
 st.subheader("4. Results")
-for filename in ("probe_status.json","status.json"):
-    if (output/filename).exists():
-        st.markdown("**" + filename + "**")
-        status_rows = json.loads((output/filename).read_text())
-        st.dataframe(status_rows, use_container_width=True)
-        for i, worker in enumerate(status_rows):
-            if worker.get("returncode") or worker.get("incomplete"):
-                st.warning(f"{worker['name']} / {worker['device']}: {worker.get('error') or 'Incomplete or failed worker; see log below.'}")
-                with st.expander(f"Worker log: {filename} — {worker['name']} / {worker['device']} ({i+1})"):
-                    logpath = Path(worker.get("log", ""))
-                    if logpath.is_file():
-                        with logpath.open("rb") as handle:
-                            handle.seek(max(0, logpath.stat().st_size - 24000))
-                            st.code(handle.read().decode("utf-8", errors="replace"))
-                        st.caption(str(logpath))
-                    else:
-                        st.info("Worker did not create a log. Check environment mapping.")
+def render_status(label, status_path, latest):
+    from datetime import datetime
+    timestamp = datetime.fromtimestamp(status_path.stat().st_mtime).astimezone()
+    st.caption(f"{label} — {timestamp:%Y-%m-%d %H:%M:%S %Z}")
+    status_rows = json.loads(status_path.read_text())
+    failures = [r for r in status_rows if r.get("returncode") or r.get("incomplete")]
+    if latest:
+        if failures:
+            st.warning(f"{len(failures)} of {len(status_rows)} workers failed or are incomplete in the latest operation.")
+        elif status_rows:
+            st.success(f"All {len(status_rows)} workers in the latest operation completed successfully.")
+    else:
+        st.caption("Earlier operation; these diagnostics do not describe the latest operation.")
+    st.dataframe(status_rows, use_container_width=True)
+    for i, worker in enumerate(status_rows):
+        if worker.get("returncode") or worker.get("incomplete"):
+            with st.expander(f"Worker log: {label} — {worker['name']} / {worker['device']} ({i+1})"):
+                st.write(worker.get("error") or "Worker failed or was incomplete.")
+                logpath = Path(worker.get("log", ""))
+                if logpath.is_file():
+                    with logpath.open("rb") as handle:
+                        handle.seek(max(0, logpath.stat().st_size - 24000))
+                        st.code(handle.read().decode("utf-8", errors="replace"))
+                    st.caption(str(logpath))
+                else:
+                    st.info("Worker did not create a log. Check environment mapping.")
+
+
+for label, status_path, latest in status_sections(output):
+    if latest:
+        st.markdown("**Latest operation: " + label + "**")
+        render_status(label, status_path, latest)
+    else:
+        with st.expander("Earlier " + label.lower() + " results (historical)"):
+            render_status(label, status_path, latest)
 if not (output/"summary.json").exists():
     st.info("Run a benchmark to view results.")
     st.stop()
 rows = json.loads((output/"summary.json").read_text())
+from datetime import datetime
+summary_time = datetime.fromtimestamp((output/"summary.json").stat().st_mtime).astimezone()
+st.caption(f"Benchmark summary generated: {summary_time:%Y-%m-%d %H:%M:%S %Z}. Environment tests do not update this summary.")
 st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
 st.dataframe(rows, use_container_width=True)
 refs_file = output/"dft_reference.json"

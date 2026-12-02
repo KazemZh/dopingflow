@@ -124,3 +124,21 @@ def test_timing_without_dft_and_coverage_plot(tmp_path):
     assert "coverage" in plots
     assert "median_seconds" in plots
     assert "force_rmse" not in plots
+
+
+
+def test_status_sections_orders_latest_without_deleting_history(tmp_path):
+    import os
+    from dopingflow.mlip_benchmark import status_sections
+    probe = tmp_path / "probe_status.json"
+    run = tmp_path / "status.json"
+    probe.write_text("[]")
+    run.write_text("[]")
+    os.utime(probe, ns=(1000000000, 1000000000))
+    os.utime(run, ns=(2000000000, 2000000000))
+    assert status_sections(tmp_path) == [
+        ("Benchmark execution", run, True), ("Environment test", probe, False)]
+    os.utime(probe, ns=(3000000000, 3000000000))
+    assert status_sections(tmp_path) == [
+        ("Environment test", probe, True), ("Benchmark execution", run, False)]
+    assert probe.exists() and run.exists()

@@ -351,3 +351,15 @@ def run_benchmark(config_path, *, probe=False):
     from dopingflow.benchmark_plots import export_plots
     export_plots(output)
     return output
+
+
+
+def status_sections(output):
+    """Distinguish the latest operation from earlier diagnostics, without deleting logs."""
+    output = Path(output)
+    sections = [(name, output / filename) for name, filename in
+                (("Benchmark execution", "status.json"), ("Environment test", "probe_status.json"))
+                if (output / filename).is_file()]
+    sections.sort(key=lambda item: (item[1].stat().st_mtime_ns, item[0] == "Benchmark execution"),
+                  reverse=True)
+    return [(label, path, i == 0) for i, (label, path) in enumerate(sections)]
