@@ -60,3 +60,67 @@ def test_runtime(monkeypatch, backend):
     prepare_backend_runtime(backend=backend, device="cuda", gpu_id=1)
     assert os.environ["DEVICE"] == "cuda"
     assert os.environ["CUDA_VISIBLE_DEVICES"] == "1"
+
+
+def test_gui_choices_and_examples():
+    from pathlib import Path
+    from gui.gui_config import BACKEND_CHOICES, CHOICES, dpa_model_value
+
+    try:
+        import tomllib
+    except ImportError:
+        import tomli as tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    assert set(BACKEND_CHOICES) == {"mace", "grace", "uma", "m3gnet", "dpa4", "dpa4c"}
+    for section in ("references", "scan", "relax", "vacancies"):
+        assert CHOICES[f"{section}.backend"] == BACKEND_CHOICES
+    assert dpa_model_value("GRACE-1L-OMAT") == ""
+    assert dpa_model_value("models/test.pt2") == "models/test.pt2"
+    for backend in ("dpa4", "dpa4c"):
+        with (root / "examples" / "dpa_backends" / f"{backend}.toml").open("rb") as f:
+            config = tomllib.load(f)
+        sections = [
+            config["references"], config["scan"], config["relax"], config["vacancies"],
+            config["site_preference"]["pair_scan"], config["site_preference"]["ordering_mc"],
+            config["surface"]["screen"], config["surface"]["refine"],
+            config["surface_segregation"], config["surface_pourbaix"]["screen"],
+            config["leaching"],
+        ]
+        for section in sections:
+            normalized = normalize_backend_config(
+                backend=section["backend"], model=section["model"],
+                task=section["task"], section_name="example",
+            )
+            assert normalized[0] == backend
+        assert config["vacancies"]["mc_backend"] == backend
+
+
+@pytest.mark.parametrize("backend", ["dpa4", "dpa4c"])
+def test_real_checkpoint_energy_forces_and_stress(backend):
+    """Opt-in CPU smoke test: provide a compatible Si-containing checkpoint."""
+    import os
+    from pathlib import Path
+
+    path = os.environ.get(f"DOPINGFLOW_{backend.upper()}_TEST_MODEL")
+    if not path:
+        pytest.skip(f"Set DOPINGFLOW_{backend.upper()}_TEST_MODEL to run real inference")
+    pytest.importorskip("deepmd")
+    import numpy as np
+    from ase.build import bulk
+    from ase.optimize import BFGS
+
+    prepare_backend_runtime(backend=backend, device="cpu", gpu_id=0)
+    atoms = bulk("Si", "diamond", a=5.43, cubic=True)
+    atoms.positions[0, 0] += 0.02
+    atoms.calc = build_ase_calculator(
+        backend=backend, model=str(Path(path).resolve()),
+        task=os.environ.get(f"DOPINGFLOW_{backend.upper()}_TEST_HEAD", ""), device="cpu",
+    )
+    assert np.isfinite(atoms.get_potential_energy())
+    assert atoms.get_forces().shape == (len(atoms), 3)
+    assert np.isfinite(atoms.get_forces()).all()
+    assert atoms.get_stress().shape == (6,)
+    assert np.isfinite(atoms.get_stress()).all()
+    BFGS(atoms, logfile=None).run(fmax=0.1, steps=2)
+    assert np.isfinite(atoms.get_potential_energy())

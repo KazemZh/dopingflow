@@ -204,8 +204,10 @@ def check_backend_dependency(backend: str, *, stage_name: str) -> None:
 
     if backend in {"dpa4", "dpa4c"}:
         try:
-            import deepmd  # noqa: F401
-            import torch  # noqa: F401
+            # Do not import torch or DeePMD before runtime device selection.
+            from importlib.util import find_spec
+            if find_spec("deepmd") is None or find_spec("torch") is None:
+                raise ImportError("DeePMD-kit or PyTorch missing")
         except ImportError as e:
             raise ImportError(
                 f"{stage_name} backend '{backend}' requires DeePMD-kit 3.2+ "
@@ -374,6 +376,8 @@ def build_ase_calculator(
         checkpoint = Path(model).expanduser().resolve()
         if not checkpoint.is_file():
             raise FileNotFoundError(f"{backend} checkpoint not found: {checkpoint}")
+        if device not in {"cpu", "cuda"}:
+            raise ValueError('device must be either "cpu" or "cuda"')
         os.environ["DEVICE"] = device
         try:
             import torch
