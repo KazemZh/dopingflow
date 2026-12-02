@@ -19,7 +19,7 @@ st.set_page_config(page_title="Staged Vacancy MC", layout="wide")
 st.title("Staged Vacancy Monte Carlo")
 st.caption(
     "Configure and run the two-environment vacancy workflow: joint cation/vacancy "
-    "Monte Carlo with GRACE, followed by MACE single points, relaxation, reranking, "
+    "Monte Carlo with a chosen MLFF, followed by final-backend single points, relaxation, reranking, "
     "and vacancy thermodynamics."
 )
 
@@ -37,8 +37,8 @@ else:
 vac = cfg.setdefault("vacancies", {})
 
 st.info(
-    "The staged commands intentionally run in separate environments. GRACE only needs "
-    "to be installed in the search environment; MACE only needs to be installed in the "
+    "The staged commands can run in separate environments. The search backend only needs "
+    "to be installed in the search environment; the final backend only needs to be installed in the "
     "finalize environment. Both stages use the same input.toml and, when configured, the "
     "same [vacancies].output_directory handoff tree."
 )
@@ -118,7 +118,12 @@ with st.form("staged_vacancy_config"):
     else:
         mc_default = {"grace": "GRACE-1L-OMAT", "mace": "small", "uma": "uma-s-1p2", "m3gnet": "default"}[mc_backend]
         same = vac.get("mc_backend", "grace") == mc_backend
-        mc_model = g2.text_input("mc_model", value=str(vac.get("mc_model", mc_default)) if same else mc_default, key=f"mc_model_{mc_backend}")
+        current_model = str(vac.get("mc_model", mc_default)) if same else mc_default
+        if mc_backend == "grace":
+            options = list(dict.fromkeys([current_model, *GRACE_MODEL_CHOICES]))
+            mc_model = g2.selectbox("mc_model", options, index=options.index(current_model), key="mc_grace_model")
+        else:
+            mc_model = g2.text_input("mc_model", value=current_model, key=f"mc_model_{mc_backend}")
         mc_task = g3.text_input("mc_task", value=str(vac.get("mc_task", "")) if same else ("omat" if mc_backend == "uma" else ""), key=f"mc_task_{mc_backend}")
 
     g4, g5 = st.columns(2)
@@ -239,7 +244,12 @@ with st.form("staged_vacancy_config"):
     else:
         final_default = {"mace": "mh-1", "grace": "GRACE-1L-OMAT", "uma": "uma-s-1p2", "m3gnet": "default"}[final_backend]
         same = vac.get("backend", "mace") == final_backend
-        final_model = m2.text_input("model", value=str(vac.get("model", final_default)) if same else final_default, key=f"final_model_{final_backend}")
+        current_model = str(vac.get("model", final_default)) if same else final_default
+        if final_backend == "mace":
+            options = list(dict.fromkeys([current_model, *MACE_MODEL_CHOICES]))
+            final_model = m2.selectbox("model", options, index=options.index(current_model), key="final_mace_model")
+        else:
+            final_model = m2.text_input("model", value=current_model, key=f"final_model_{final_backend}")
         default_task = {"mace": "matpes_r2scan", "uma": "omat"}.get(final_backend, "")
         final_task = m3.text_input("task", value=str(vac.get("task", default_task)) if same else default_task, key=f"final_task_{final_backend}")
 

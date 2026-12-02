@@ -350,6 +350,11 @@ with st.expander("Configuration & run controls", expanded=False):
             value=dpa_model_value(mc_saved.get("model")) if mc_backend in {"dpa4", "dpa4c"} else str(mc_saved.get("model", "small")),
             key=f"site_mc_model_{mc_backend}",
         )
+        mc_task = st.text_input(
+            "MC task / head (optional)",
+            value=str(mc_saved.get("task", "")) if mc_saved.get("backend", "mace") == mc_backend else "",
+            key=f"site_mc_task_{mc_backend}",
+        )
         mc_device = m12.selectbox(
             "MC device",
             ["cpu", "cuda"],
@@ -432,6 +437,7 @@ with st.expander("Configuration & run controls", expanded=False):
                 "seed": mc_seed,
                 "backend": mc_backend,
                 "model": mc_model.strip(),
+                "task": mc_task.strip(),
                 "device": mc_device,
                 "omp_threads": mc_omp_threads,
                 "relax_best": mc_relax_best,

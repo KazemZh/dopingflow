@@ -454,6 +454,9 @@ if tab == "Input Builder":
             )
 
         selected_backend = cfg_edit["references"]["backend"]
+        if selected_backend in {"dpa4", "dpa4c"} and selected_backend != current_backend:
+            cfg_edit["references"]["model"] = ""
+            cfg_edit["references"]["task"] = ""
 
         # Backend-dependent model/task controls
         uma_models = ["uma-s-1p2", "uma-s-1p1", "uma-m-1p1"]
@@ -1187,6 +1190,9 @@ if tab == "Input Builder":
             )
 
         scan_backend = cfg_edit["scan"]["backend"]
+        if scan_backend in {"dpa4", "dpa4c"} and scan_backend != current_backend:
+            cfg_edit["scan"]["model"] = ""
+            cfg_edit["scan"]["task"] = ""
 
         with colB2:
             if scan_backend == "m3gnet":
@@ -1667,6 +1673,9 @@ if tab == "Input Builder":
         )
 
         relax_backend = cfg_edit["relax"]["backend"]
+        if relax_backend in {"dpa4", "dpa4c"} and relax_backend != current_relax_backend:
+            cfg_edit["relax"]["model"] = ""
+            cfg_edit["relax"]["task"] = ""
 
         # Model/task choices
         uma_model_choices = ["uma-s-1p2", "uma-s-1p1", "uma-m-1p1"]
@@ -3054,6 +3063,9 @@ if tab == "Input Builder":
         if current_backend not in backend_choices:
             current_backend = defaults["backend"]
         vac["backend"] = c1.selectbox("Backend", backend_choices, index=backend_choices.index(current_backend), key="vac_backend")
+        if vac["backend"] in {"dpa4", "dpa4c"} and vac["backend"] != current_backend:
+            vac["model"] = ""
+            vac["task"] = ""
         vac["device"] = c2.selectbox("Device", CHOICES["vacancies.device"], index=CHOICES["vacancies.device"].index(vac.get("device", defaults["device"])), key="vac_device")
         vac["gpu_id"] = int(c3.number_input("GPU id", min_value=0, value=int(vac.get("gpu_id", 0)), key="vac_gpu"))
         if vac["backend"] == "mace":
