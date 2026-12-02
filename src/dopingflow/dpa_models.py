@@ -91,6 +91,45 @@ def resolve_dpa_checkpoint(model: str) -> Path:
     return Path(path).resolve()
 
 
+def prefetch_dpa_models(backends=None, *, progress=None) -> dict[str, Path]:
+    """Download all published materials checkpoints for the requested families.
+
+    Require live catalogs for bulk prefetch, so a partial fallback list cannot
+    be mistaken for a complete installation. Already cached weights are reused.
+    """
+    families = tuple(REPOS if backends is None else backends)
+    catalog = {backend: _remote_choices(backend) for backend in families}
+    total = sum(len(names) for names in catalog.values())
+    result = {}
+    for backend, names in catalog.items():
+        path = _catalog_path(backend)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(names))
+        except OSError:
+            pass
+        for model in names:
+            if progress is not None:
+                progress(model, len(result), total)
+            result[model] = resolve_dpa_checkpoint(model)
+            if progress is not None:
+                progress(model, len(result), total)
+    get_dpa_model_choices.cache_clear()
+    return result
+
+
+def cached_dpa_checkpoint(model: str) -> Path | None:
+    """Check the Hugging Face cache without any network request."""
+    if not is_dpa_model_name(model):
+        return None
+    from huggingface_hub import try_to_load_from_cache
+    backend = model.split("-", 1)[0].lower()
+    result = try_to_load_from_cache(REPOS[backend], model + ".pt")
+    if isinstance(result, str) and Path(result).is_file():
+        return Path(result)
+    return None
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true", help="Download every published materials checkpoint for both families.")
@@ -101,19 +140,16 @@ def main() -> None:
         parser.error("Choose --all, --backend or --list.")
     if args.all and args.backend:
         parser.error("Choose --all or --backend, not both.")
-    for backend in ([args.backend] if args.backend else REPOS):
-        # Bulk prefetch must not silently report success using an incomplete
-        # fallback list when the remote catalog is unavailable.
-        names = get_dpa_model_choices(backend) if args.list else _remote_choices(backend)
-        if not args.list:
-            path = _catalog_path(backend)
-            try:
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(names))
-            except OSError:
-                pass
-        for model in names:
-            print(model if args.list else f"{model}: {resolve_dpa_checkpoint(model)}", flush=True)
+    families = [args.backend] if args.backend else list(REPOS)
+    if args.list:
+        for backend in families:
+            for model in get_dpa_model_choices(backend):
+                print(model, flush=True)
+        return
+    def report(model, completed, total):
+        print(f"[{completed}/{total}] {model}", flush=True)
+    for model, path in prefetch_dpa_models(families, progress=report).items():
+        print(f"{model}: {path}", flush=True)
 
 
 if __name__ == "__main__":

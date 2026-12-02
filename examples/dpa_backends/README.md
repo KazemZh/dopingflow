@@ -1,6 +1,6 @@
 # DPA4 / DPA4C calculator examples
 
-Install `pip install -e ".[dpa4]"` or `pip install -e ".[dpa4c]"`. Both extras install the same DeePMD-kit/PyTorch runtime. Add `gui` if needed.
+From the repository root run `python install_dpa.py` to install the runtime, GUI and all official DPA4/DPA4C materials checkpoints. Use `--no-gui` for headless jobs. For dependencies only use `pip install -e ".[dpa4]"` or `pip install -e ".[dpa4c]"`. Both extras install the same DeePMD-kit/PyTorch runtime.
 
 - [dpa4.toml](dpa4.toml): DPA4 calculator settings.
 - [dpa4c.toml](dpa4c.toml): DPA4C calculator settings.

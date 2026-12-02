@@ -50,8 +50,8 @@ pip install -e ".[mace]"
 # GRACE
 pip install -e ".[grace]"
 
-# DPA4 / DPA4C (same optional runtime)
-pip install -e ".[dpa4]"
+# DPA4 / DPA4C (runtime, GUI and all official materials weights)
+python install_dpa.py
 
 # M3GNet
 pip install -e ".[m3gnet]"
@@ -1083,12 +1083,10 @@ Both are optional ASE energy/force/stress backends alongside M3GNet, UMA, MACE a
 conda create -n dopingflow-dpa python=3.11 pip -y
 conda activate dopingflow-dpa
 python -m pip install -U pip
-python -m pip install -e ".[dpa4,gui]"
-# Optional: prefetch all published materials checkpoints for offline use.
-python -m dopingflow.dpa_models --all
+python install_dpa.py
 ```
 
-The `dpa4c` extra installs the same DeePMD-kit/PyTorch dependencies. See the [DeePMD installation guide](https://docs.deepmodeling.org/projects/deepmd/en/latest/getting-started/install.html) for hardware-specific installation. Choose a versioned pretrained model from [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) or [DPA4C-OMat](https://huggingface.co/deepmodelingcommunity/DPA4C-OMat) in the GUI or TOML. DopingFlow discovers published materials checkpoints, downloads the selected weights on first use and reuses the Hugging Face cache (`HF_HOME` can point to shared HPC storage). Run `python -m dopingflow.dpa_models --list` to see the catalog, or `--backend dpa4c` to prefetch only DPA4C. The `--all` command requires access to both live catalogs. The GUI also supports validated custom local checkpoints. Official materials checkpoints are single-task, so their head is automatic; leave `task` empty. Architecture presets are not pretrained weights. The checkpoint defines the architecture; choose the matching family label.
+The full installer runs pip with `.[dpa4,gui]` and then downloads both published materials catalogs in the same environment. Use `python install_dpa.py --no-gui` for headless HPC, or `--no-download` for dependencies only. Standard `pip install -e ".[dpa4,gui]"` remains supported, with automatic first-use downloads. `pyproject.toml` declares dependencies and the `dopingflow-dpa-models` console command; pip does not provide a post-install command hook. The GUI DPA Model Manager page can also prefetch both catalogs and show cache status. The `dpa4c` extra installs the same DeePMD-kit/PyTorch dependencies. See the [DeePMD installation guide](https://docs.deepmodeling.org/projects/deepmd/en/latest/getting-started/install.html) for hardware-specific installation. Choose a versioned pretrained model from [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) or [DPA4C-OMat](https://huggingface.co/deepmodelingcommunity/DPA4C-OMat) in the GUI or TOML. DopingFlow discovers published materials checkpoints, downloads the selected weights on first use and reuses the Hugging Face cache (`HF_HOME` can point to shared HPC storage). Run `python -m dopingflow.dpa_models --list` to see the catalog, or `--backend dpa4c` to prefetch only DPA4C. The `--all` command requires access to both live catalogs. The GUI also supports validated custom local checkpoints. Official materials checkpoints are single-task, so their head is automatic; leave `task` empty. Architecture presets are not pretrained weights. The checkpoint defines the architecture; choose the matching family label.
 
 ```toml
 [scan]

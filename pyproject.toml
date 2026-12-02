@@ -51,6 +51,9 @@ grace = [
 ]
 
 # Both DPA descriptor families use the same optional DeePMD runtime.
+# Full installation including both materials checkpoint catalogs:
+#   python install_dpa.py
+# pip extras install dependencies only; first-use downloads remain automatic.
 dpa4 = [
   "deepmd-kit[torch]>=3.2.0",
   "huggingface_hub>=0.23",
@@ -126,6 +129,7 @@ gui = [
 
 [project.scripts]
 dopingflow = "dopingflow.cli:app"
+dopingflow-dpa-models = "dopingflow.dpa_models:main"
 
 [tool.setuptools]
 package-dir = {"" = "src" }

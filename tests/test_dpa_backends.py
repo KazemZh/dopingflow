@@ -168,3 +168,35 @@ def test_catalog_discovers_published_variants(monkeypatch, tmp_path):
         assert dpa_models.default_dpa_model("dpa4c", (model,)) == model
     finally:
         dpa_models.get_dpa_model_choices.cache_clear()
+
+
+def test_full_install_command(monkeypatch):
+    import importlib.util
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    spec = importlib.util.spec_from_file_location("install_dpa", root / "install_dpa.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    calls = []
+    monkeypatch.setattr(module.subprocess, "run", lambda args, **kw: calls.append((args, kw)))
+    module.main([])
+    assert calls == [
+        ([sys.executable, "-m", "pip", "install", "-e", ".[dpa4,gui]"], {"cwd": root, "check": True}),
+        ([sys.executable, "-m", "dopingflow.dpa_models", "--all"], {"cwd": root, "check": True}),
+    ]
+    calls.clear()
+    module.main(["--no-gui", "--no-download"])
+    assert calls == [([sys.executable, "-m", "pip", "install", "-e", ".[dpa4]"], {"cwd": root, "check": True})]
+
+
+def test_prefetch_both_families(monkeypatch, tmp_path):
+    from dopingflow import dpa_models
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    names = {b: (f"{b.upper()}-Mini-OMat24-v20260819",) for b in dpa_models.REPOS}
+    monkeypatch.setattr(dpa_models, "_remote_choices", lambda b: names[b])
+    monkeypatch.setattr(dpa_models, "resolve_dpa_checkpoint", lambda m: tmp_path / (m + ".pt"))
+    events = []
+    result = dpa_models.prefetch_dpa_models(progress=lambda *args: events.append(args))
+    assert set(result) == {n[0] for n in names.values()}
+    assert events[-1][1:] == (2, 2)
+    assert all(dpa_models._catalog_path(b).is_file() for b in names)

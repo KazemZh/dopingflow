@@ -436,7 +436,7 @@ def dpa_model_input(column, backend, value, key_prefix):
     selected = column.selectbox(
         f"{backend.upper()} checkpoint", options, index=options.index(selected),
         key=f"{key_prefix}_{backend}_catalog",
-        help="Official versioned materials checkpoint. Downloaded and cached on first use.",
+        help="Official versioned materials checkpoint. Downloaded and cached on first use. To prefetch all weights, use the DPA Model Manager page or python install_dpa.py.",
     )
     if selected != custom:
         return selected
