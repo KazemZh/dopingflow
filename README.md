@@ -50,6 +50,9 @@ pip install -e ".[mace]"
 # GRACE
 pip install -e ".[grace]"
 
+# DPA4 / DPA4C (same optional runtime)
+pip install -e ".[dpa4]"
+
 # M3GNet
 pip install -e ".[m3gnet]"
 
@@ -594,7 +597,7 @@ use experimental formation-enthalpy information for oxygen-related calibration.
 ## Oxidation-state analysis
 
 The oxidation stage is independent of the ML potential used for structural
-relaxation. The same MACE-, UMA-, GRACE-, or M3GNet-relaxed structures can be
+relaxation. The same MACE-, UMA-, GRACE-, M3GNet-, DPA4-, or DPA4C-relaxed structures can be
 analyzed with structural, ML, DFT, or explicitly combined strategies.
 
 Available methods are:
@@ -988,7 +991,7 @@ surface, subsurface, or bulk-like.
 
 A fast calculator and a higher-fidelity calculator are configured independently.
 For example, use GRACE for the broad screen and MACE MH-1 with the matpes_r2scan
-head for refinement. Any M3GNet, UMA, MACE, or GRACE calculator accepted by the
+head for refinement. Any M3GNet, UMA, MACE, GRACE, DPA4, or DPA4C calculator accepted by the
 existing ML backend abstraction can be selected.
 
 The surface workflow now generates **one structure per natural termination**.
@@ -1070,3 +1073,34 @@ them with the doped structures' `[relax]` settings. See the
 The directory matcher checks the dataset phase against each POSCAR/CIF. It
 ignores a curated MP ID when that ID's structure conflicts with the dataset phase
 or the supplied geometry, and records a warning.
+
+
+## DPA4 and DPA4C (DeePMD-kit)
+
+Both are optional ASE energy/force/stress backends alongside M3GNet, UMA, MACE and GRACE. DPA4 prioritizes accuracy; DPA4C prioritizes throughput. Install in a dedicated environment:
+
+```bash
+conda create -n dopingflow-dpa python=3.11 pip -y
+conda activate dopingflow-dpa
+python -m pip install -U pip
+python -m pip install -e ".[dpa4,gui]"
+```
+
+The `dpa4c` extra installs the same DeePMD-kit/PyTorch dependencies. See the [DeePMD installation guide](https://docs.deepmodeling.org/projects/deepmd/en/latest/getting-started/install.html) for hardware-specific installation. Download a trained energy checkpoint from [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) or [DPA4C-OMat](https://huggingface.co/deepmodelingcommunity/DPA4C-OMat), or supply a validated custom checkpoint. Architecture presets are not pretrained weights. The checkpoint defines the architecture; choose the matching family label.
+
+```toml
+[scan]
+backend = "dpa4"
+model = "/absolute/path/to/DPA4-materials.pt"
+task = "" # exact head for multi-task models, otherwise empty
+device = "cpu" # or "cuda"
+gpu_id = 0
+```
+
+For DPA4C, use `backend = "dpa4c"` and the matching DPA4C checkpoint. Both accept local `.pt` energy checkpoints or compatible `.pt2` exports; absolute paths are recommended. Export for the runtime device; CPU and CUDA .pt2 exports are not interchangeable. Consult the upstream [DPA4](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4.html) and [DPA4C](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4c.html) guides. DopingFlow does not automatically download, freeze, compress or fine-tune models.
+
+The same options apply to references, screening, relaxation, sequential doping, vacancies (including independent MC search and finalization), site-preference pair scans and ordering MC, surface screening/refinement, segregation, surface-state/Pourbaix screening and leaching. Formation energies, phase diagrams and CCE/composition calibration use the resulting energies. Use identical checkpoints, heads and energy conventions for directly subtracted energies; regenerate references/calibration and affected outputs when switching models. Mixed search/refinement is allowed, but do not subtract energies across models. Prefer separate processes when changing DeePMD CPU/CUDA settings.
+
+Bandgap, oxidation-state and electronic conductivity predictors remain separate methods. Validate element coverage and bulk, vacancy, slab, adsorbate and molecular energies before production: materials-only training does not guarantee accurate O2, H2, H2O or CO energies.
+
+See [DPA examples](examples/dpa_backends/README.md) for all calculator sections.

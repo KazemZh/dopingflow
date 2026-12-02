@@ -20,12 +20,15 @@ Examples::
 
    pip install -e ".[mace]"
    pip install -e ".[grace]"
+   pip install -e ".[dpa4]"   # or .[dpa4c]; same DeePMD runtime
    pip install -e ".[m3gnet]"
    pip install -e ".[uma]"
    pip install -e ".[alignn]"
    pip install -e ".[gui]"
    pip install -e ".[corrections]"
    pip install -e ".[dev]"
+
+For checkpoint selection, device-specific exports and examples, see :doc:`dpa_backends`.
 
 Verify the CLI::
 
