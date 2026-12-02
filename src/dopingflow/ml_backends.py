@@ -380,10 +380,14 @@ def build_ase_calculator(
         backend, model, task = normalize_backend_config(
             backend=backend, model=model, task=task, section_name="calculator"
         )
-        from dopingflow.dpa_models import resolve_dpa_checkpoint
-        checkpoint = resolve_dpa_checkpoint(model).absolute()
+        from dopingflow.dpa_models import (
+            prepare_dpa_checkpoint_for_inference,
+            resolve_dpa_checkpoint,
+        )
+        checkpoint = resolve_dpa_checkpoint(model)
         if not checkpoint.is_file():
             raise FileNotFoundError(f"{backend} checkpoint not found: {checkpoint}")
+        checkpoint = prepare_dpa_checkpoint_for_inference(checkpoint)
         if device not in {"cpu", "cuda"}:
             raise ValueError('device must be either "cpu" or "cuda"')
         os.environ["DEVICE"] = device

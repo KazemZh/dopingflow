@@ -114,7 +114,7 @@ def test_real_checkpoint_energy_forces_and_stress(backend):
     atoms = bulk("Si", "diamond", a=5.43, cubic=True)
     atoms.positions[0, 0] += 0.02
     atoms.calc = build_ase_calculator(
-        backend=backend, model=str(Path(path).resolve()),
+        backend=backend, model=str(Path(path).expanduser().absolute()),
         task=os.environ.get(f"DOPINGFLOW_{backend.upper()}_TEST_HEAD", ""), device="cpu",
     )
     assert np.isfinite(atoms.get_potential_energy())
@@ -277,3 +277,74 @@ def test_unexpected_catalog_state_still_raises(monkeypatch, files):
         HfApi=lambda: SimpleNamespace(model_info=lambda *a, **k: SimpleNamespace(siblings=siblings))))
     with pytest.raises(RuntimeError):
         dpa_models._remote_choices("dpa4c")
+
+
+@pytest.mark.parametrize("suffix", [".pt", ".pt2"])
+@pytest.mark.parametrize("force_copy", [False, True])
+def test_deepmd_internal_resolve_keeps_suffix(monkeypatch, tmp_path, suffix, force_copy):
+    from pathlib import Path
+    from dopingflow import dpa_models
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    blob = tmp_path / "extensionless_blob"
+    blob.write_bytes(b"checkpoint contents")
+    snapshot = tmp_path / ("snapshot" + suffix)
+    snapshot.symlink_to(blob)
+
+    if force_copy:
+        def cross_device(*args, **kwargs):
+            raise OSError("cross-device link")
+        monkeypatch.setattr(dpa_models.os, "link", cross_device)
+
+    calls = []
+    package = ModuleType("deepmd")
+    module = ModuleType("deepmd.calculator")
+    def dp(**kwargs):
+        # Reproduce the actual DeepMD ASE constructor's Path.resolve().
+        path = Path(kwargs["model"]).resolve()
+        assert path.suffix == suffix
+        assert not path.is_symlink()
+        assert path.read_bytes() == blob.read_bytes()
+        calls.append(path)
+        return object()
+    module.DP = dp
+    monkeypatch.setitem(sys.modules, "deepmd", package)
+    monkeypatch.setitem(sys.modules, "deepmd.calculator", module)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False)
+    ))
+    monkeypatch.delenv("DEVICE", raising=False)
+    for _ in range(2):
+        build_ase_calculator(backend="dpa4", model=str(snapshot), task="", device="cpu")
+    assert calls[0] == calls[1]
+    assert snapshot.is_symlink()
+    assert blob.read_bytes() == b"checkpoint contents"
+
+
+def test_official_hf_alias_passes_real_suffix_to_deepmd(monkeypatch, tmp_path):
+    from pathlib import Path
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    model = "DPA4-Nano-OMat24-v20260805"
+    blob = tmp_path / "hash_without_extension"
+    blob.write_bytes(b"weights")
+    snapshot = tmp_path / (model + ".pt")
+    snapshot.symlink_to(blob)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        hf_hub_download=lambda **kw: str(snapshot)))
+    package = ModuleType("deepmd")
+    module = ModuleType("deepmd.calculator")
+    calls = []
+    def dp(**kwargs):
+        path = Path(kwargs["model"]).resolve()
+        assert path.suffix == ".pt"
+        assert path.read_bytes() == b"weights"
+        calls.append(path)
+        return object()
+    module.DP = dp
+    monkeypatch.setitem(sys.modules, "deepmd", package)
+    monkeypatch.setitem(sys.modules, "deepmd.calculator", module)
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False)
+    ))
+    monkeypatch.delenv("DEVICE", raising=False)
+    build_ase_calculator(backend="dpa4", model=model, task="", device="cpu")
+    assert len(calls) == 1

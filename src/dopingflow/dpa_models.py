@@ -6,10 +6,13 @@ prefetch command prepares offline HPC jobs; ordinary runs download on demand.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import logging
 import os
 import re
+import shutil
+import tempfile
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
@@ -112,6 +115,46 @@ def default_dpa_model(backend: str, choices: tuple[str, ...]) -> str:
         if matching:
             return max(matching)
     return choices[0] if choices else ""
+
+
+def prepare_dpa_checkpoint_for_inference(checkpoint: str | Path) -> Path:
+    """Give DeePMD a real path with the correct suffix, even for HF symlinks.
+
+    DeePMD's ASE DP constructor calls Path(model).resolve() internally.
+    Hugging Face snapshots are usually links to extensionless content blobs.
+    Use a persistent hardlink (or an atomic copy on different filesystems) in
+    the DopingFlow cache, not another symlink. The original weights and HF
+    cache are unchanged. Cache keys include source identity and metadata.
+    """
+    path = Path(checkpoint).expanduser().absolute()
+    if not path.is_file():
+        raise FileNotFoundError(f"DeePMD checkpoint not found: {path}")
+    suffix = path.suffix.lower()
+    if suffix not in {".pt", ".pt2"}:
+        raise ValueError(f"DeePMD checkpoint needs a .pt or .pt2 suffix: {path}")
+    source = path.resolve(strict=True)
+    if source.suffix == suffix:
+        return source
+
+    stat = source.stat()
+    identity = (str(source), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
+    key = hashlib.sha256(repr(identity).encode("utf-8")).hexdigest()
+    cache = _catalog_path("dpa4").parent / "inference_checkpoints" / key
+    cache.mkdir(parents=True, exist_ok=True)
+    target = cache / ("model" + suffix)
+    if target.is_file() and not target.is_symlink() and target.stat().st_size == stat.st_size:
+        return target.resolve()
+
+    # Each worker gets its own temporary directory. Atomic replace ensures
+    # readers never see a partially copied model during parallel calculations.
+    with tempfile.TemporaryDirectory(prefix=".prepare-", dir=cache) as tmp:
+        staged = Path(tmp) / target.name
+        try:
+            os.link(source, staged)
+        except OSError:
+            shutil.copyfile(source, staged)
+        os.replace(staged, target)
+    return target.resolve()
 
 
 def resolve_dpa_checkpoint(model: str) -> Path:

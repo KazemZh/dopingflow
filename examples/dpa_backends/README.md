@@ -23,4 +23,4 @@ python -m pip install -e ".[dpa4,dev]"
 python -m pytest -q tests/test_dpa_backends.py tests/test_mace_backend.py
 ```
 
-The real-checkpoint tests check finite energy, forces, stress and two optimizer steps on a small Si cell; they skip if no checkpoint is supplied. Run separate CPU and CUDA application-level smoke calculations before large production jobs. Use a checkpoint-compatible DeePMD release as specified by its model card.
+For a downloaded official model, the optional test environment variable can also be set to its local Hugging Face snapshot .pt path; DopingFlow handles suffix-preserving cache preparation automatically. The real-checkpoint tests check finite energy, forces, stress and two optimizer steps on a small Si cell; they skip if no checkpoint is supplied. Run separate CPU and CUDA application-level smoke calculations before large production jobs. Use a checkpoint-compatible DeePMD release as specified by its model card.
