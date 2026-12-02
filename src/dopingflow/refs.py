@@ -96,6 +96,8 @@ def _backend_package(backend: str) -> str:
         "uma": "fairchem-core",
         "m3gnet": "m3gnet",
         "grace": "tensorpotential",
+        "dpa4": "deepmd-kit",
+        "dpa4c": "deepmd-kit",
     }.get(str(backend).lower(), "unknown")
 
 

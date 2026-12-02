@@ -8,7 +8,7 @@ from typing import Optional, Tuple
 
 log = logging.getLogger(__name__)
 
-_ALLOWED_BACKENDS = {"m3gnet", "uma", "mace", "grace"}
+_ALLOWED_BACKENDS = {"m3gnet", "uma", "mace", "grace", "dpa4", "dpa4c"}
 
 _UMA_MODELS = {"uma-s-1p2", "uma-s-1p1", "uma-m-1p1"}
 _UMA_TASKS = {"omat", "oc20", "oc22", "oc25", "omol", "odac", "omc"}
@@ -134,6 +134,14 @@ def normalize_backend_config(
             f"{', '.join(sorted(_ALLOWED_BACKENDS))}"
         )
 
+    if backend in {"dpa4", "dpa4c"}:
+        if model in {"", "default"} or Path(model).suffix.lower() not in {".pt", ".pt2"}:
+            raise ValueError(
+                f"[{section_name}].model must be an explicit DeePMD .pt or .pt2 "
+                f"energy checkpoint path for backend='{backend}'."
+            )
+        return backend, str(Path(model).expanduser()), task
+
     if backend == "m3gnet":
         if not model:
             model = "default"
@@ -193,6 +201,17 @@ def check_backend_dependency(backend: str, *, stage_name: str) -> None:
     Fail early with clear stage-specific import errors.
     """
     backend = str(backend).strip().lower()
+
+    if backend in {"dpa4", "dpa4c"}:
+        try:
+            import deepmd  # noqa: F401
+            import torch  # noqa: F401
+        except ImportError as e:
+            raise ImportError(
+                f"{stage_name} backend '{backend}' requires DeePMD-kit 3.2+ "
+                "with PyTorch. Install dopingflow[dpa4] in a dedicated environment."
+            ) from e
+        return
 
     if backend == "m3gnet":
         try:
@@ -257,6 +276,16 @@ def prepare_backend_runtime(
         raise ValueError("gpu_id must be >= 0")
 
     os.environ["OMP_NUM_THREADS"] = str(omp_threads)
+
+    if backend in {"dpa4", "dpa4c"}:
+        # DeePMD's PyTorch and exportable backends read DEVICE at import time.
+        # Keep CPU selection explicit, including on GPU-equipped nodes.
+        os.environ["DEVICE"] = device
+        os.environ["DP_INTRA_OP_PARALLELISM_THREADS"] = str(omp_threads)
+        os.environ["DP_INTER_OP_PARALLELISM_THREADS"] = str(tf_threads)
+        if device == "cuda":
+            os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
+        return
 
     if backend == "m3gnet":
         os.environ["TF_CPP_MIN_LOG_LEVEL"] = "3"
@@ -337,6 +366,44 @@ def build_ase_calculator(
     Return an ASE-compatible calculator for the selected backend.
     """
     backend = str(backend).strip().lower()
+
+    if backend in {"dpa4", "dpa4c"}:
+        backend, model, task = normalize_backend_config(
+            backend=backend, model=model, task=task, section_name="calculator"
+        )
+        checkpoint = Path(model).expanduser().resolve()
+        if not checkpoint.is_file():
+            raise FileNotFoundError(f"{backend} checkpoint not found: {checkpoint}")
+        os.environ["DEVICE"] = device
+        try:
+            import torch
+            from deepmd.calculator import DP
+        except ImportError as e:
+            raise ImportError(
+                f"{backend} requires DeePMD-kit 3.2+ with PyTorch; "
+                "install dopingflow[dpa4]."
+            ) from e
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError(f"CUDA requested for {backend}, but PyTorch sees no GPU.")
+        # Both descriptors use the same ASE energy/force/stress calculator.
+        # A .pt2 export must match the runtime device; no implicit export or
+        # compression is done here. The selected checkpoint defines the model.
+        kwargs = {"model": str(checkpoint)}
+        if task:
+            kwargs["head"] = task
+        calc = DP(**kwargs)
+        # Catch stale global DeePMD device selection rather than silently
+        # evaluating on the wrong device after a mixed-backend stage.
+        import sys
+        for module_name in ("deepmd.pt.utils.env", "deepmd.pt_expt.utils.env"):
+            module = sys.modules.get(module_name)
+            actual = getattr(module, "DEVICE", None)
+            if actual is not None and str(actual).split(":")[0] != device:
+                raise RuntimeError(
+                    "DeePMD device was initialized for a different device. "
+                    "Run the stages in separate processes/environments."
+                )
+        return calc
 
     if backend == "m3gnet":
         try:

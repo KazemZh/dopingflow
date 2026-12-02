@@ -868,6 +868,8 @@ def backend_signature_from_reference(
         "uma": "fairchem-core",
         "m3gnet": "m3gnet",
         "grace": "tensorpotential",
+        "dpa4": "deepmd-kit",
+        "dpa4c": "deepmd-kit",
     }.get(backend.lower())
     if package_name:
         try:
@@ -928,6 +930,8 @@ def backend_runtime_provenance(
         "uma": "fairchem-core",
         "m3gnet": "m3gnet",
         "grace": "tensorpotential",
+        "dpa4": "deepmd-kit",
+        "dpa4c": "deepmd-kit",
     }.get(str(backend).lower(), "unknown")
     try:
         package_version = (
