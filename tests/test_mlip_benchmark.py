@@ -175,3 +175,34 @@ def test_dpa_catalog_id_is_not_a_local_path(tmp_path):
     config = dict(models=[dict(name="DPA",backend="dpa4c",model=model)],
                   environments={"dpa4c":{"manager":"current"}})
     assert jobs(config,tmp_path)[0][0]["model"] == model
+
+
+
+def test_gui_model_cards_add_remove_and_save(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    page = Path(__file__).resolve().parents[1] / "gui/pages/12_MLIP_Benchmarking.py"
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    # Change MACE checkpoint before adding a second MACE card.
+    checkpoint = next(w for w in app.selectbox if w.label == "Checkpoint / sub-model")
+    checkpoint.select("small").run()
+    assert not app.exception
+    next(w for w in app.button if "Add model" in w.label).click().run()
+    assert not app.exception
+    checkpoint = [w for w in app.selectbox if w.label == "Checkpoint / sub-model"]
+    assert checkpoint[0].value == "small"
+    checkpoint[-1].select("large").run()
+    # Remove the third default card (UMA) without disturbing other cards.
+    [w for w in app.button if w.label == "Remove"][2].click().run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    saved = toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["models"]
+    assert not any(m["backend"] == "uma" for m in saved)
+    assert {m["model"] for m in saved if m["backend"] == "mace"} == {"small","large"}
+    assert any(w.label == "Run benchmark" for w in app.button)

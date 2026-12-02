@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install -e ".[benchmark,dev]"
+      - run: pip install -e ".[benchmark,gui,dev]"
       - run: python -m compileall -q src/dopingflow gui/pages/12_MLIP_Benchmarking.py
       - run: pytest -q tests/test_mlip_benchmark.py
       - run: dopingflow mlip-benchmark --help

@@ -97,9 +97,17 @@ st.caption("Add one card for every checkpoint/head combination you want to compa
 add_left, add_right = st.columns([3,1])
 family_to_add = add_left.selectbox("Model family to add", list(FAMILY_LABELS),
                                   format_func=FAMILY_LABELS.get, key=scope+":add_family")
-if add_right.button("＋ Add model", key=scope+":add", use_container_width=True):
-    st.session_state[state_key] = [*items, (uuid.uuid4().hex, default_card(family_to_add))]
-    st.rerun()
+def add_card():
+    family = st.session_state[scope+":add_family"]
+    st.session_state[state_key] = [*st.session_state[state_key],
+                                   (uuid.uuid4().hex, default_card(family))]
+
+
+def remove_card(card_id):
+    st.session_state[state_key] = [(i, m) for i, m in st.session_state[state_key] if i != card_id]
+
+
+add_right.button("＋ Add model", key=scope+":add", use_container_width=True, on_click=add_card)
 
 selected_models = []
 for number, (card_id, original) in enumerate(items, 1):
@@ -108,9 +116,8 @@ for number, (card_id, original) in enumerate(items, 1):
     with st.container(border=True):
         title, remove = st.columns([4,1])
         title.markdown(f"**{number}. {FAMILY_LABELS[backend]}**")
-        if remove.button("Remove", key=key+":remove", use_container_width=True):
-            st.session_state[state_key] = [(i, m) for i,m in items if i != card_id]
-            st.rerun()
+        remove.button("Remove", key=key+":remove", use_container_width=True,
+                      on_click=remove_card, args=(card_id,))
 
         env_options = list(envs_now)
         env_default = original.get("environment", backend)
