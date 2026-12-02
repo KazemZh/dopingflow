@@ -121,7 +121,11 @@ def save():
     path.write_text(toml.dumps(full))
 
 cols = st.columns(3)
-action = "save" if cols[0].button("Save configuration") else "probe" if cols[1].button("Test environments") else "run" if cols[2].button("Run benchmark", type="primary") else ""
+# Render every button on every Streamlit rerun before selecting an action.
+save_clicked = cols[0].button("Save configuration", key="benchmark_save")
+probe_clicked = cols[1].button("Test environments", key="benchmark_probe")
+run_clicked = cols[2].button("Run benchmark", type="primary", key="benchmark_run")
+action = "save" if save_clicked else "probe" if probe_clicked else "run" if run_clicked else ""
 if action:
     try:
         save()
