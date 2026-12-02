@@ -1106,3 +1106,8 @@ The same options apply to references, screening, relaxation, sequential doping, 
 Bandgap, oxidation-state and electronic conductivity predictors remain separate methods. Validate element coverage and bulk, vacancy, slab, adsorbate and molecular energies before production: materials-only training does not guarantee accurate O2, H2, H2O or CO energies.
 
 See [DPA examples](examples/dpa_backends/README.md) for all calculator sections.
+
+
+## MLIP benchmarking and model selection
+
+Compare MACE, GRACE, UMA, M3GNet, DPA4/DPA4C against DFT using separate existing Conda or Python virtual environments. See [the benchmark setup and example](examples/mlip_benchmark/README.md). Run `dopingflow mlip-benchmark -c benchmark.toml` or use the MLIP Benchmarking GUI page.

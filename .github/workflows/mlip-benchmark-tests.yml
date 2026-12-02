@@ -1,0 +1,21 @@
+name: MLIP benchmark core tests
+on:
+  push:
+    branches: ["feature/mlip-benchmarking"]
+  pull_request:
+    paths:
+      - "src/dopingflow/*benchmark*.py"
+      - "src/dopingflow/environments.py"
+      - "tests/test_mlip_benchmark.py"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e ".[benchmark,dev]"
+      - run: python -m compileall -q src/dopingflow gui/pages/12_MLIP_Benchmarking.py
+      - run: pytest -q tests/test_mlip_benchmark.py
+      - run: dopingflow mlip-benchmark --help

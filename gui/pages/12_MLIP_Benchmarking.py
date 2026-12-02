@@ -1,0 +1,146 @@
+"""Standalone system-specific MLIP benchmark setup and results."""
+from pathlib import Path
+import json
+import sys
+
+import pandas as pd
+import streamlit as st
+import toml
+
+from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark
+from dopingflow.benchmark_plots import figures
+
+st.set_page_config(page_title="MLIP Benchmarking", layout="wide")
+st.title("MLIP Benchmarking & Model Selection")
+st.caption("Run isolated ML environments against the same DFT structures. Sequential timing avoids resource contention.")
+root = Path(st.sidebar.text_input("Project root", str(Path.cwd()))).expanduser().resolve()
+path = root / st.sidebar.text_input("Benchmark TOML", "benchmark.toml")
+default_models = [
+    dict(name="MACE MH-1", backend="mace", model="mh-1", task="omat_pbe", environment="mace", device="cpu"),
+    dict(name="GRACE 1L", backend="grace", model="GRACE-1L-OMAT", task="", environment="grace", device="cpu"),
+    dict(name="UMA-S", backend="uma", model="uma-s-1p2", task="omat", environment="uma", device="cpu"),
+    dict(name="M3GNet", backend="m3gnet", model="", task="", environment="m3gnet", device="cpu"),
+    dict(name="DPA-4", backend="dpa4", model="DPA4-Neo-OMat24-v20260805", task="", environment="dpa4", device="cpu"),
+]
+cfg = toml.load(path).get("mlip_benchmark", {}) if path.exists() else {}
+st.subheader("1. Benchmark dataset and DFT")
+structures = st.text_input("Structure file or directory (all frames; EXTXYZ, VASP, CIF, TRAJ)", cfg.get("structures", "benchmark_structures"))
+output_dir = st.text_input("Output directory", cfg.get("output_dir", "00_mlip_benchmark"))
+dft = cfg.get("dft", {})
+mode = st.selectbox("Reference mode", ["import","hybrid","run"], index=["import","hybrid","run"].index(dft.get("mode","import")))
+ref = st.text_input("Separate labeled DFT file or directory (optional; otherwise use inline labels)", dft.get("reference_file",""))
+st.warning("Imported energies, forces and stresses must be DFT labels with consistent settings and matching atom order. No automatic functional or energy-reference correction is applied.")
+a,b,c = st.columns(3)
+xc = a.text_input("GPAW XC", dft.get("xc","PBE"))
+cutoff = b.number_input("Cutoff (eV)", min_value=1.0, value=float(dft.get("cutoff",500)))
+kpts = c.text_input("k-point mesh", " ".join(map(str,dft.get("kpts",[2,2,2]))))
+smearing = a.number_input("Smearing (eV)", min_value=0.0, value=float(dft.get("smearing",.05)))
+spin = b.selectbox("Spin polarization", ["auto","true","false"], index=["auto","true","false"].index(str(dft.get("spinpol","auto")).lower()))
+st.subheader("2. Environment mapping")
+env_rows = []
+for name in (*BACKENDS,"dft"):
+    default = "dopingflow-dpa" if name.startswith("dpa") else f"dopingflow-{name}"
+    e = cfg.get("environments",{}).get(name, {"manager":"conda","name":default})
+    env_rows.append(dict(key=name, manager=e.get("manager","current"),
+                         target=e.get("name",e.get("python",e.get("prefix","")))))
+env_df = st.data_editor(pd.DataFrame(env_rows), hide_index=True, num_rows="fixed",
+    column_config={"key":st.column_config.TextColumn(disabled=True),
+                   "manager":st.column_config.SelectboxColumn(options=["conda","venv","current"])},
+    key="benchmark_envs")
+st.caption("Conda: enter environment name; venv: enter full Python executable path; current: uses this GUI's Python. DPA4 and DPA4C may share an environment.")
+st.subheader("3. Models and timing")
+models = cfg.get("models")
+if models is None:
+    models = default_models
+else:
+    models = [dict(name=m["name"],backend=m["backend"],model=m.get("model",""),task=m.get("task",""),
+                   environment=m.get("environment",m["backend"]),device=device)
+              for m in models for device in m.get("devices",cfg.get("devices",["cpu"]))]
+table = st.data_editor(pd.DataFrame(models), num_rows="dynamic", hide_index=True,
+    column_config={"backend":st.column_config.SelectboxColumn(options=list(BACKENDS)),
+                   "environment":st.column_config.SelectboxColumn(options=list(BACKENDS)),
+                   "device":st.column_config.SelectboxColumn(options=["cpu","cuda"])}, key="benchmark_models")
+a,b,c = st.columns(3)
+threads = a.number_input("CPU threads per worker", min_value=1, value=int(cfg.get("cpu_threads",1)))
+warmup = b.number_input("Warm-up calls", min_value=0, value=int(cfg.get("warmup_runs",2)))
+repeats = c.number_input("Timed calls", min_value=1, value=int(cfg.get("timing_repeats",5)))
+gpu = a.number_input("GPU index within visible allocation", min_value=0, value=0)
+stress = b.checkbox("Include stress (periodic cells)", cfg.get("stress",False))
+resume = c.checkbox("Reuse completed results", cfg.get("resume",True))
+scale = st.text_input("Optional supercell repeats of first structure; separate with semicolons",
+    "; ".join(" ".join(map(str,r)) for r in cfg.get("scaling_repeats",[])), placeholder="1 1 1; 2 2 1; 2 2 2")
+
+def save():
+    envs = {}
+    for r in env_df.to_dict("records"):
+        e = {"manager":r["manager"]}
+        if r["manager"] != "current":
+            e["name" if r["manager"]=="conda" else "python"] = str(r["target"])
+        envs[r["key"]] = e
+    combined = {}
+    for r in table.fillna("").to_dict("records"):
+        name = str(r["name"]).strip()
+        if not name:
+            continue
+        m = {k:str(r[k]) for k in ("name","backend","model","task","environment")}
+        m["gpu_id"] = int(gpu)
+        if name in combined:
+            old = combined[name]
+            if any(old[k] != m[k] for k in m):
+                raise ValueError("Use unique names for different checkpoints or environments")
+            old["devices"].append(r["device"])
+        else:
+            combined[name] = dict(m, devices=[r["device"]])
+    dc = dict(mode=mode, backend="gpaw", environment="dft", xc=xc, cutoff=cutoff,
+              kpts=[int(x) for x in kpts.split()], smearing=smearing)
+    if spin != "auto":
+        dc["spinpol"] = spin == "true"
+    if ref:
+        dc["reference_file"] = ref
+    new = dict(structures=structures, output_dir=output_dir, environments=envs,
+               models=list(combined.values()), dft=dc, cpu_threads=int(threads),
+               warmup_runs=int(warmup), timing_repeats=int(repeats), stress=stress,
+               resume=resume, scaling_repeats=[[int(x) for x in line.split()] for line in scale.split(";") if line.strip()])
+    full = toml.load(path) if path.exists() else {}
+    full["mlip_benchmark"] = new
+    path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(toml.dumps(full))
+
+cols = st.columns(3)
+action = "save" if cols[0].button("Save configuration") else "probe" if cols[1].button("Test environments") else "run" if cols[2].button("Run benchmark", type="primary") else ""
+if action:
+    try:
+        save()
+        if action != "save":
+            with st.spinner("Running isolated workers. See worker logs in output directory."):
+                run_benchmark(path, probe=action=="probe")
+        st.success(f"{action.capitalize()} completed. Check individual worker status below.")
+    except Exception as exc:
+        st.exception(exc)
+output = (path.parent / output_dir).resolve()
+st.subheader("4. Results")
+for filename in ("probe_status.json","status.json"):
+    if (output/filename).exists():
+        st.markdown("**" + filename + "**")
+        st.dataframe(json.loads((output/filename).read_text()), use_container_width=True)
+if not (output/"summary.json").exists():
+    st.info("Run a benchmark to view results.")
+    st.stop()
+rows = json.loads((output/"summary.json").read_text())
+st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
+st.dataframe(rows, use_container_width=True)
+a,b,c = st.columns(3)
+elimit = a.number_input("Maximum relative energy MAE (meV/atom)", min_value=0.,value=25.)
+flimit = b.number_input("Maximum force RMSE (eV/Å)", min_value=0.,value=.1,format="%.3f")
+device = c.selectbox("Recommendation device", ["cpu","cuda"])
+best = recommend(rows, elimit, flimit, device)
+if best:
+    st.success(f"Fastest qualifying model: {best['name']} ({best['median_seconds']:.4g} s/evaluation)")
+else:
+    st.info("No complete model meets both thresholds.")
+for key, fig in figures(output).items():
+    st.plotly_chart(fig,use_container_width=True)
+    file = output/"plots"/(key+".html")
+    if file.exists():
+        st.download_button("Download interactive plot",file.read_bytes(),file_name=file.name,key=key)
+st.download_button("Download summary CSV",(output/"summary.csv").read_bytes(),file_name="summary.csv")

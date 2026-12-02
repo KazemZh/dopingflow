@@ -1,0 +1,73 @@
+[mlip_benchmark]
+structures = "benchmark.extxyz" # DFT-labelled EXTXYZ; or unlabeled structures with mode="run"
+output_dir = "00_mlip_benchmark"
+cpu_threads = 4
+warmup_runs = 2
+timing_repeats = 5
+devices = ["cpu"]
+resume = true
+stress = false
+scaling_repeats = [[1,1,1], [2,2,1], [2,2,2]]
+
+[mlip_benchmark.dft]
+mode = "import"
+backend = "gpaw"
+environment = "dft"
+xc = "PBE"
+cutoff = 500
+kpts = [2,2,2]
+smearing = 0.05
+
+[mlip_benchmark.environments.mace]
+manager = "conda"
+name = "dopingflow-mace"
+
+[mlip_benchmark.environments.grace]
+manager = "conda"
+name = "dopingflow-grace"
+
+[mlip_benchmark.environments.uma]
+manager = "conda"
+name = "dopingflow-uma"
+
+[mlip_benchmark.environments.m3gnet]
+manager = "conda"
+name = "dopingflow-m3gnet"
+
+[mlip_benchmark.environments.dpa4]
+manager = "conda"
+name = "dopingflow-dpa"
+
+[mlip_benchmark.environments.dpa4c]
+manager = "conda"
+name = "dopingflow-dpa"
+
+[mlip_benchmark.environments.dft]
+manager = "conda"
+name = "dopingflow-dft"
+
+[[mlip_benchmark.models]]
+name = "MACE MH-1"
+backend = "mace"
+model = "mh-1"
+task = "omat_pbe"
+
+[[mlip_benchmark.models]]
+name = "GRACE 1L"
+backend = "grace"
+model = "GRACE-1L-OMAT"
+
+[[mlip_benchmark.models]]
+name = "UMA-S"
+backend = "uma"
+model = "uma-s-1p2"
+task = "omat"
+
+[[mlip_benchmark.models]]
+name = "M3GNet"
+backend = "m3gnet"
+
+[[mlip_benchmark.models]]
+name = "DPA-4"
+backend = "dpa4"
+model = "DPA4-Neo-OMat24-v20260805"

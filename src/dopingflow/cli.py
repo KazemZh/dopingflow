@@ -506,3 +506,20 @@ def sequential_run_cmd(
     _init(config, verbose)
     out_path = run_sequential_from_toml(config)
     typer.echo(f"\nSequential workflow finished. Output directory: {out_path}")
+
+
+@app.command("mlip-benchmark")
+def mlip_benchmark_cmd(
+    config: Path = typer.Option(Path("benchmark.toml"), "-c", "--config", exists=True),
+    probe: bool = typer.Option(False, "--probe", help="Test calculator environments without evaluating structures."),
+) -> None:
+    """Compare MLIP accuracy and speed using isolated calculator environments."""
+    from dopingflow.mlip_benchmark import run_benchmark
+    import json
+    output = run_benchmark(config, probe=probe)
+    status = json.loads((output / ("probe_status.json" if probe else "status.json")).read_text())
+    typer.echo(f"Benchmark output: {output}")
+    for row in status:
+        typer.echo(f"{row['name']} / {row['device']}: exit={row['returncode']}  {row.get('error', '')}  {row['log']}")
+    if any(row["returncode"] != 0 for row in status):
+        raise typer.Exit(1)
