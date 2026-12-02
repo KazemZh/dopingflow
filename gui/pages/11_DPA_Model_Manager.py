@@ -8,14 +8,14 @@ st.caption("Download checkpoints once, then select them in any MLFF workflow sta
 
 if importlib.util.find_spec("huggingface_hub") is None or importlib.util.find_spec("deepmd") is None:
     st.warning('Install the DPA runtime first. From the repository root in your active environment run:')
-    st.code("python install_dpa.py", language="bash")
+    st.code('pip install -e ".[dpa4,gui]"\npython -m dopingflow.dpa_models --all', language="bash")
     st.stop()
 
 from dopingflow.dpa_models import (
     REPOS, cached_dpa_checkpoint, get_dpa_model_choices, prefetch_dpa_models,
 )
 
-st.info("The full installer prefetches both official materials catalogs. Ordinary pip installation remains supported: selected weights download on first use. Check model licenses and available disk space before downloading all weights.")
+st.info("After installing the DPA runtime, prefetch both official materials catalogs using the button below or the download command. Selected weights also download automatically on first use. Check model licenses and available disk space before downloading all weights.")
 if st.button("Refresh catalog"):
     get_dpa_model_choices.cache_clear()
 

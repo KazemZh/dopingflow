@@ -6,9 +6,10 @@ DPA4 and DPA4C use the DeePMD-kit ASE calculator for energy, forces and stress. 
    conda create -n dopingflow-dpa python=3.11 pip -y
    conda activate dopingflow-dpa
    python -m pip install -U pip
-   python install_dpa.py
+   pip install -e ".[dpa4,gui]"
+   python -m dopingflow.dpa_models --all
 
-The full installer installs the runtime and GUI and then prefetches both official materials checkpoint catalogs. Use ``--no-gui`` for headless HPC or ``--no-download`` for dependencies only. Standard ``pip install -e ".[dpa4,gui]"`` installs dependencies only; named checkpoints still download on first use. The project configuration exposes the ``dopingflow-dpa-models`` console command but pip has no post-install command hook. The GUI DPA Model Manager page can inspect the cache and prefetch either or both families. The ``dpa4c`` extra installs the same dependencies (DeePMD-kit 3.2+ and PyTorch). Follow the upstream hardware-specific installation instructions.
+The pip command installs the shared runtime and GUI. The second command prefetches both official materials checkpoint catalogs. Omit ``gui`` for headless HPC, or skip the prefetch step for automatic first-use downloads. The GUI DPA Model Manager page can inspect the cache and prefetch either or both families. The convenience script ``python install_dpa.py`` is also available as an alternative. The ``dpa4c`` extra installs the same dependencies (DeePMD-kit 3.2+ and PyTorch). Follow the upstream hardware-specific installation instructions.
 
 Checkpoint and head selection
 -----------------------------

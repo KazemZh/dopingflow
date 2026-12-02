@@ -20,7 +20,8 @@ Examples::
 
    pip install -e ".[mace]"
    pip install -e ".[grace]"
-   python install_dpa.py  # DPA4/DPA4C runtime, GUI and both materials catalogs
+   pip install -e ".[dpa4]"  # DPA4/DPA4C shared runtime
+   python -m dopingflow.dpa_models --all  # Download both materials checkpoint catalogs
    pip install -e ".[m3gnet]"
    pip install -e ".[uma]"
    pip install -e ".[alignn]"
@@ -28,7 +29,7 @@ Examples::
    pip install -e ".[corrections]"
    pip install -e ".[dev]"
 
-For dependencies-only DPA installation use ``pip install -e ".[dpa4,gui]"``. The full installer also accepts ``--no-gui`` or ``--no-download``. For checkpoint selection, device-specific exports and examples, see :doc:`dpa_backends`.
+For DPA with the GUI use ``pip install -e ".[dpa4,gui]"``. The checkpoint download command is optional when first-use downloading is preferred. For checkpoint selection, device-specific exports and examples, see :doc:`dpa_backends`.
 
 Verify the CLI::
 

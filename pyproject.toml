@@ -51,8 +51,9 @@ grace = [
 ]
 
 # Both DPA descriptor families use the same optional DeePMD runtime.
-# Full installation including both materials checkpoint catalogs:
-#   python install_dpa.py
+# Install the shared runtime and prefetch both materials checkpoint catalogs:
+#   pip install -e ".[dpa4]"
+#   python -m dopingflow.dpa_models --all
 # pip extras install dependencies only; first-use downloads remain automatic.
 dpa4 = [
   "deepmd-kit[torch]>=3.2.0",

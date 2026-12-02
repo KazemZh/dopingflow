@@ -1,6 +1,13 @@
 # DPA4 / DPA4C calculator examples
 
-From the repository root run `python install_dpa.py` to install the runtime, GUI and all official DPA4/DPA4C materials checkpoints. Use `--no-gui` for headless jobs. For dependencies only use `pip install -e ".[dpa4]"` or `pip install -e ".[dpa4c]"`. Both extras install the same DeePMD-kit/PyTorch runtime.
+From the repository root, install the runtime and download both official materials checkpoint catalogs:
+
+```bash
+pip install -e ".[dpa4]"
+python -m dopingflow.dpa_models --all
+```
+
+Use `pip install -e ".[dpa4,gui]"` if the GUI is needed. The `dpa4c` extra installs the same DeePMD-kit/PyTorch runtime. The download step can be skipped for automatic first-use downloads.
 
 - [dpa4.toml](dpa4.toml): DPA4 calculator settings.
 - [dpa4c.toml](dpa4c.toml): DPA4C calculator settings.
