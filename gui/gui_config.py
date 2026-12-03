@@ -434,11 +434,11 @@ def dpa_model_input(column, backend, value, key_prefix):
     options = [*choices, custom]
     selected = current if current in choices else (custom if current or not choices else default_dpa_model(backend, choices))
     if not choices:
-        column.info("No automatic checkpoints currently listed. Use a custom local checkpoint or refresh the DPA Model Manager.")
+        column.info("No automatic checkpoints currently listed. Use a custom local checkpoint or refresh the checkpoint catalog in MLIP Benchmarking.")
     selected = column.selectbox(
         f"{backend.upper()} checkpoint", options, index=options.index(selected),
         key=f"{key_prefix}_{backend}_catalog",
-        help="Official versioned materials checkpoint. Downloaded and cached on first use. To prefetch all weights, use the DPA Model Manager page or python -m dopingflow.dpa_models --all.",
+        help="Official versioned materials checkpoint. Downloaded and cached on first use. To prefetch all weights, run python -m dopingflow.dpa_models --all.",
     )
     if selected != custom:
         return selected

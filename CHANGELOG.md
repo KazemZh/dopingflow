@@ -14,6 +14,8 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### Removed
+- Remove the standalone DPA Model Manager GUI page and its cache-status display; retain automatic model discovery, first-use downloads, and optional CLI prefetch.
 ### Fixed
 - Restore missing Surface Pourbaix state-setting pack/unpack helpers, fixing the GUI import failure and normalizing grouped and legacy flat TOML settings before calculation.
 - Prepare real suffix-preserving DPA checkpoint paths for DeePMD's internal Path.resolve(), using cached hardlinks or atomic copies instead of symbolic links to extensionless Hugging Face blobs.
@@ -21,7 +23,7 @@ The format loosely follows semantic versioning.
 - DPA model discovery now supports actual repository filenames, including nested .pt paths; missing catalogs no longer prevent other families from downloading. Preserve Hugging Face snapshot suffixes for DeePMD inference.
 
 ### Added
-- Single-command DPA installer (`python install_dpa.py`) installs both materials checkpoint catalogs after pip completes; DPA Model Manager GUI page shows cache status and provides bulk downloads. Standard pip extras retain first-use downloading.
+- Single-command DPA installer (`python install_dpa.py`) installs both materials checkpoint catalogs after pip completes. Standard pip extras retain first-use downloading.
 - Official versioned DPA materials checkpoint catalog, GUI model dropdowns with automatic single-task head, cached first-use downloads, and optional bulk prefetch for offline runs.
 - Optional DPA4 and DPA4C DeePMD-kit ASE backends, checkpoint/head selection in MLFF GUI pages, reference and energy-correction provenance, and configuration examples.
 - Surface Pourbaix structure comparison now mirrors the chemistry/coverage groups selected for the current interactive Pourbaix competition by default, while still allowing users to expose all calculated states for inspection.

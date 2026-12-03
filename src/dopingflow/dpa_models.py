@@ -219,18 +219,6 @@ def prefetch_dpa_models(backends=None, *, progress=None, on_skip=None) -> dict[s
     return result
 
 
-def cached_dpa_checkpoint(model: str) -> Path | None:
-    """Check the Hugging Face cache without any network request."""
-    if not is_dpa_model_name(model):
-        return None
-    from huggingface_hub import try_to_load_from_cache
-    backend, filename = _checkpoint_location(model)
-    result = try_to_load_from_cache(REPOS[backend], filename)
-    if isinstance(result, str) and Path(result).is_file():
-        return Path(result)
-    return None
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true", help="Download every published materials checkpoint for both families.")
