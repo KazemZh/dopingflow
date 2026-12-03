@@ -1,7 +1,6 @@
 """Standalone system-specific MLIP benchmark setup and results."""
 from pathlib import Path
 import json
-import uuid
 import tempfile
 
 import pandas as pd
@@ -11,8 +10,8 @@ import toml
 from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status_sections
 from dopingflow.benchmark_plots import figures
 from dopingflow.environments import discover_conda_environments, run_worker
-from dopingflow.benchmark_catalog import (FAMILY_LABELS, CUSTOM, default_card, fallback_choices,
-    task_choices, result_name, initial_cards, validate_cards)
+from dopingflow.benchmark_catalog import (FAMILY_LABELS, CUSTOM, DEFAULTS, fallback_choices,
+    task_choices, initial_queue, add_selections, pack_queue)
 
 st.set_page_config(page_title="MLIP Benchmarking", layout="wide")
 st.title("MLIP Benchmarking & Model Selection")
@@ -65,15 +64,11 @@ if "benchmark_detected_envs" in st.session_state:
     else:
         st.info("No Conda environments detected; enter paths manually.")
 st.subheader("3. Models and timing")
-# Store cards under the configuration path so switching projects cannot reuse
-# another project's model selection. Stable UUIDs keep widget state attached
-# to the correct card when a middle card is removed.
-scope = "benchmark_cards:" + str(path.resolve())
+# The editor is a draft; only the Add button changes the benchmark list.
+scope = "benchmark_queue:" + str(path.resolve())
 state_key = scope + ":items"
 if state_key not in st.session_state:
-    st.session_state[state_key] = [(uuid.uuid4().hex, m)
-                                   for m in initial_cards(cfg, default_models)]
-items = st.session_state[state_key]
+    st.session_state[state_key] = initial_queue(cfg, default_models)
 
 def mapped_environments():
     result = {}
@@ -93,125 +88,116 @@ if catalog_key not in st.session_state:
     st.session_state[catalog_key] = {}
 catalogs = st.session_state[catalog_key]
 
-st.caption("Add one card for every checkpoint/head combination you want to compare. Multiple cards may use the same model family and environment.")
-add_left, add_right = st.columns([3,1])
-family_to_add = add_left.selectbox("Model family to add", list(FAMILY_LABELS),
-                                  format_func=FAMILY_LABELS.get, key=scope+":add_family")
-def add_card():
-    family = st.session_state[scope+":add_family"]
-    st.session_state[state_key] = [*st.session_state[state_key],
-                                   (uuid.uuid4().hex, default_card(family))]
-
-
-def remove_card(card_id):
-    st.session_state[state_key] = [(i, m) for i, m in st.session_state[state_key] if i != card_id]
-
-
-add_right.button("＋ Add model", key=scope+":add", use_container_width=True, on_click=add_card)
-
-selected_models = []
-for number, (card_id, original) in enumerate(items, 1):
-    key = scope + ":" + card_id
-    backend = original["backend"]
-    with st.container(border=True):
-        title, remove = st.columns([4,1])
-        title.markdown(f"**{number}. {FAMILY_LABELS[backend]}**")
-        remove.button("Remove", key=key+":remove", use_container_width=True,
-                      on_click=remove_card, args=(card_id,))
-
-        env_options = list(envs_now)
-        env_default = original.get("environment", backend)
-        if env_default not in env_options:
-            env_options.append(env_default)
-        left, right = st.columns(2)
-        environment = right.selectbox("Environment", env_options,
-            index=env_options.index(env_default), key=key+":environment")
-        catalog_id = (backend, environment, json.dumps(envs_now.get(environment, {}), sort_keys=True))
+st.caption("Choose a model family, select one or more checkpoints and their individual heads, then add them to the benchmark list below.")
+with st.container(border=True):
+    backend = st.selectbox("Model family", list(FAMILY_LABELS),
+                           format_func=FAMILY_LABELS.get, key=scope+":family")
+    key = scope + ":draft:" + backend
+    left, right = st.columns(2)
+    env_options = list(envs_now)
+    environment = right.selectbox("Environment", env_options,
+        index=env_options.index(backend), key=key+":environment")
+    catalog_id = (backend, environment, json.dumps(envs_now.get(environment, {}), sort_keys=True))
+    if backend in ("mace", "dpa4", "dpa4c"):
+        if right.button("Refresh checkpoint list", key=key+":refresh"):
+            try:
+                with st.spinner("Reading model catalog in the selected environment…"):
+                    with tempfile.TemporaryDirectory() as temp:
+                        target = Path(temp)/"catalog.json"
+                        log = Path(temp)/"catalog.log"
+                        code = run_worker(envs_now[environment], path.parent,
+                            "dopingflow.benchmark_catalog", [backend, str(target)], log)
+                        if code or not target.is_file():
+                            raise RuntimeError(log.read_text(errors="replace")[-4000:] if log.exists()
+                                               else "Catalog worker failed")
+                        catalogs[catalog_id] = tuple(json.loads(target.read_text()))
+            except Exception as exc:
+                right.warning(f"Could not refresh model catalog: {exc}")
+        right.caption("Initial catalog: workflow-known checkpoints. Refresh to query the mapped environment.")
+    choices = list(catalogs.get(catalog_id, fallback_choices(backend)))
+    checkpoints = []
+    heads_by_model = {}
+    if backend == "m3gnet":
+        left.caption("M3GNet uses the built-in pretrained model.")
+        checkpoints = [""]
+        heads_by_model[""] = [""]
+    else:
         if backend in ("mace","dpa4","dpa4c"):
-            if right.button("Refresh checkpoint list", key=key+":refresh"):
-                try:
-                    with st.spinner("Reading model catalog in the selected environment…"):
-                        with tempfile.TemporaryDirectory() as temp:
-                            target = Path(temp)/"catalog.json"
-                            log = Path(temp)/"catalog.log"
-                            code = run_worker(envs_now[environment], path.parent,
-                                "dopingflow.benchmark_catalog", [backend, str(target)], log)
-                            if code or not target.is_file():
-                                raise RuntimeError(log.read_text(errors="replace")[-4000:] if log.exists()
-                                                   else "Catalog worker failed")
-                            catalogs[catalog_id] = tuple(json.loads(target.read_text()))
-                except Exception as exc:
-                    right.warning(f"Could not refresh model catalog: {exc}")
-            right.caption("Refreshed lists use the mapped environment; initial choices use the workflow catalog.")
-        choices = list(catalogs.get(catalog_id, fallback_choices(backend)))
-        original_model = str(original.get("model", ""))
-        if backend == "m3gnet":
-            model = original_model if original_model in ("", "default") else ""
-            left.caption("M3GNet uses the workflow's built-in pretrained model.")
-        else:
-            supports_custom = backend in ("mace","dpa4","dpa4c")
-            # Retain saved aliases even when the current catalog is unavailable.
-            # Local paths are edited via the custom-checkpoint field.
-            from dopingflow.dpa_models import is_dpa_model_name
-            local = supports_custom and bool(original_model) and not is_dpa_model_name(original_model) and (
-                "/" in original_model or "\\" in original_model or
-                Path(original_model).suffix.lower() in (".pt",".pt2",".model",".pth"))
-            if original_model and original_model not in choices and not local:
-                choices.append(original_model)
-            if supports_custom:
-                choices.append(CUSTOM)
-            choices = list(dict.fromkeys(choices))
-            default = CUSTOM if local else original_model
-            if default not in choices:
-                default = choices[0]
-            picked = left.selectbox("Checkpoint / sub-model", choices, index=choices.index(default),
-                                    key=key+":model")
-            if picked == CUSTOM:
-                model = left.text_input("Local checkpoint path", value=original_model if local else "",
-                                        key=key+":custom").strip()
+            choices.append(CUSTOM)
+        choices = list(dict.fromkeys(choices))
+        default = DEFAULTS[backend][0]
+        defaults = [default] if default in choices else ([choices[0]] if choices and choices[0]!=CUSTOM else [])
+        picked = left.multiselect("Checkpoint / sub-model", choices, default=defaults,
+                                  key=key+":checkpoints")
+        for model in picked:
+            custom = model == CUSTOM
+            actual = model
+            if custom:
+                actual = left.text_input("Local checkpoint path", key=key+":custom").strip()
+            checkpoints.append(actual)
+            heads = list(task_choices(backend, actual))
+            multihead = backend=="mace" and (heads != [""] or custom)
+            if multihead or backend=="uma":
+                head_options = list(dict.fromkeys(heads))
+                if multihead:
+                    head_options.append("(Custom head)")
+                chosen = left.multiselect(f"Task / head — {model}", head_options,
+                    default=[head_options[0]], format_func=lambda h: h or "Automatic / default",
+                    key=key+":heads:"+model)
+                if "(Custom head)" in chosen:
+                    extra = left.text_input(f"Additional head names — {model} (comma-separated)",
+                                            key=key+":custom_heads:"+model)
+                    chosen = [h for h in chosen if h!="(Custom head)"]
+                    chosen.extend(h.strip() for h in extra.split(",") if h.strip())
+                heads_by_model[actual] = chosen
+                if multihead:
+                    left.caption("Head compatibility depends on the checkpoint; validate with Test environments.")
             else:
-                model = picked
-        available_tasks = list(task_choices(backend, model))
-        original_task = str(original.get("task", ""))
-        same_model = model == original_model
-        if backend in ("mace","uma"):
-            custom_head = "(Custom head)"
-            if backend == "mace":
-                available_tasks.append(custom_head)
-            task_default = original_task if same_model else ("omat_pbe" if model=="mh-1" else "omat" if backend=="uma" else "")
-            if task_default not in available_tasks and task_default:
-                if backend == "mace":
-                    task_default = custom_head
-                else:
-                    available_tasks.append(task_default)
-            if task_default not in available_tasks:
-                task_default = available_tasks[0]
-            task_pick = left.selectbox("Task / head", available_tasks, index=available_tasks.index(task_default),
-                format_func=lambda value: value or "Automatic / default", key=key+":task:"+model)
-            task = (left.text_input("Custom head name", value=original_task if same_model else "",
-                                   key=key+":custom_head:"+model).strip()
-                    if task_pick == custom_head else task_pick)
-            if backend == "mace" and model in ("mh-0","mh-1"):
-                left.caption("Available heads depend on the checkpoint; Test environments validates the selection.")
-        else:
-            task = ""
-        devices = right.multiselect("Execution devices", ["cpu","cuda"], default=original["devices"],
-                                    format_func=lambda value: "CPU" if value=="cpu" else "GPU (CUDA)",
-                                    key=key+":devices")
-        gpu_id = right.number_input("GPU index", min_value=0, step=1,
-                                    value=int(original.get("gpu_id",0)), disabled="cuda" not in devices,
-                                    key=key+":gpu")
-        auto_name = result_name(backend, model, task)
-        label_default = original.get("name","") if same_model and task==original_task else ""
-        label = st.text_input("Result label (optional)", value=label_default,
-                              placeholder=auto_name, key=key+":label:"+model+":"+task).strip()
-        selected_models.append(dict(name=label or auto_name, backend=backend, model=model,
-                                    task=task, environment=environment, devices=devices, gpu_id=int(gpu_id)))
-if not selected_models:
-    st.info("No ML models selected. Use Add model to select a calculator. DFT is configured separately above.")
+                heads_by_model[actual] = [""]
+                left.caption(f"{model}: automatic/default head.")
+    device = right.selectbox("Execution device", ["cpu","cuda"],
+        format_func=lambda v: "CPU" if v=="cpu" else "GPU (CUDA)", key=key+":device")
+    gpu_id = right.number_input("GPU index", min_value=0, step=1, value=0,
+                                disabled=device!="cuda", key=key+":gpu")
+    count = sum(len(heads_by_model.get(m, [])) for m in checkpoints)
+    st.caption(f"{count} checkpoint/head combinations will be added on {device.upper()}.")
+    if st.button("＋ Add model", type="primary", key=scope+":add"):
+        try:
+            updated, added, skipped = add_selections(st.session_state[state_key], backend,
+                checkpoints, heads_by_model, environment, device, gpu_id)
+            st.session_state[state_key] = updated
+            if added:
+                st.success(f"Added {added} model configuration(s).")
+            if skipped:
+                st.info(f"Skipped {skipped} already-selected configuration(s).")
+        except ValueError as exc:
+            st.error(str(exc))
+
+def remove_entry(index):
+    st.session_state[state_key] = [row for i,row in enumerate(st.session_state[state_key]) if i != index]
+
+
+def clear_entries():
+    st.session_state[state_key] = []
+
+
+selected_models = st.session_state[state_key]
+st.markdown(f"**Selected benchmark models ({len(selected_models)})**")
+if selected_models:
+    headers = st.columns([1.1,2.4,1.6,1.1,.8,.8])
+    for col, label in zip(headers, ("Model family","Checkpoint / sub-model","Task / head","Environment","Device","Action")):
+        col.markdown("**" + label + "**")
+    for i, row in enumerate(selected_models):
+        cols = st.columns([1.1,2.4,1.6,1.1,.8,.8])
+        cols[0].write(FAMILY_LABELS[row["backend"]])
+        cols[1].write(row["model"] or "Default")
+        cols[2].write(row["task"] or "Default")
+        cols[3].write(row["environment"])
+        cols[4].write(row["devices"][0].upper() + (f":{row.get('gpu_id',0)}" if row["devices"][0]=="cuda" else ""))
+        cols[5].button("Remove", key=scope+f":remove:{i}", on_click=remove_entry, args=(i,))
+    st.button("Clear all models", key=scope+":clear", on_click=clear_entries)
 else:
-    st.caption(f"{len(selected_models)} checkpoint/head selections · "
-               f"{sum(len(m['devices']) for m in selected_models)} model/device runs")
+    st.info("No ML models selected. Use the panel above to add models. DFT is configured separately.")
 a,b,c = st.columns(3)
 threads = a.number_input("CPU threads per worker", min_value=1, value=int(cfg.get("cpu_threads",1)))
 warmup = b.number_input("Warm-up calls", min_value=0, value=int(cfg.get("warmup_runs",2)))
@@ -224,7 +210,7 @@ scale = st.text_input("Optional supercell repeats of first structure; separate w
 
 def save():
     envs = mapped_environments()
-    model_list = validate_cards(selected_models)
+    model_list = pack_queue(selected_models)
     dc = dict(mode=mode, backend="gpaw", environment="dft", xc=xc, cutoff=cutoff,
               kpts=[int(x) for x in kpts.split()], smearing=smearing)
     if spin != "auto":

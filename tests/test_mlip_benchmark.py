@@ -178,7 +178,23 @@ def test_dpa_catalog_id_is_not_a_local_path(tmp_path):
 
 
 
-def test_gui_model_cards_add_remove_and_save(tmp_path, monkeypatch):
+def test_queue_expands_only_checkpoint_specific_heads_and_keeps_devices_separate():
+    from dopingflow.benchmark_catalog import add_selections, pack_queue, initial_queue
+    q, added, skipped = add_selections([], "mace", ["small","large","mh-1"],
+        {"small":[""],"large":[""],"mh-1":["omat_pbe","matpes_r2scan"]}, "mace","cpu")
+    assert added == 4 and skipped == 0
+    assert {(r["model"],r["task"]) for r in q} == {
+        ("small",""),("large",""),("mh-1","omat_pbe"),("mh-1","matpes_r2scan")}
+    q, added, skipped = add_selections(q,"mace",["small"],{"small":[""]},"mace","cpu")
+    assert (added,skipped)==(0,1)
+    q, added, skipped = add_selections(q,"mace",["small"],{"small":[""]},"mace","cuda")
+    assert added==1 and all(len(r["devices"])==1 for r in q)
+    packed=pack_queue(q)
+    assert next(r for r in packed if r["model"]=="small")["devices"]==["cpu","cuda"]
+    assert len(initial_queue({"models":packed},[]))==5
+
+
+def test_gui_single_model_picker_add_remove_and_save(tmp_path, monkeypatch):
     pytest.importorskip("streamlit")
     pytest.importorskip("toml")
     from pathlib import Path
@@ -188,21 +204,27 @@ def test_gui_model_cards_add_remove_and_save(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     app = AppTest.from_file(str(page), default_timeout=20).run()
     assert not app.exception
-    # Change MACE checkpoint before adding a second MACE card.
-    checkpoint = next(w for w in app.selectbox if w.label == "Checkpoint / sub-model")
-    checkpoint.select("small").run()
+    next(w for w in app.button if w.label == "Clear all models").click().run()
     assert not app.exception
+    checkpoint = [w for w in app.multiselect if w.label == "Checkpoint / sub-model"]
+    assert len(checkpoint)==1
+    checkpoint[0].set_value(["small","large","mh-1"]).run()
+    next(w for w in app.multiselect if w.label=="Task / head — mh-1").set_value(["omat_pbe","matpes_r2scan"]).run()
     next(w for w in app.button if "Add model" in w.label).click().run()
     assert not app.exception
-    checkpoint = [w for w in app.selectbox if w.label == "Checkpoint / sub-model"]
-    assert checkpoint[0].value == "small"
-    checkpoint[-1].select("large").run()
-    # Remove the third default card (UMA) without disturbing other cards.
-    [w for w in app.button if w.label == "Remove"][2].click().run()
+    assert len([w for w in app.button if w.label=="Remove"])==4
+    next(w for w in app.selectbox if w.label=="Model family").select("uma").run()
     assert not app.exception
-    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert next(w for w in app.multiselect if w.label=="Checkpoint / sub-model").value == ["uma-s-1p2"]
+    next(w for w in app.button if "Add model" in w.label).click().run()
+    assert len([w for w in app.button if w.label=="Remove"])==5
+    [w for w in app.button if w.label=="Remove"][-1].click().run()
     assert not app.exception
-    saved = toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["models"]
-    assert not any(m["backend"] == "uma" for m in saved)
-    assert {m["model"] for m in saved if m["backend"] == "mace"} == {"small","large"}
-    assert any(w.label == "Run benchmark" for w in app.button)
+    next(w for w in app.button if w.label=="Save configuration").click().run()
+    assert not app.exception
+    saved=toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["models"]
+    assert len(saved)==4 and all(m["backend"]=="mace" for m in saved)
+    assert all(m["devices"]==["cpu"] for m in saved)
+    assert {(m["model"],m["task"]) for m in saved}=={
+        ("small",""),("large",""),("mh-1","omat_pbe"),("mh-1","matpes_r2scan")}
+    assert any(w.label=="Run benchmark" for w in app.button)

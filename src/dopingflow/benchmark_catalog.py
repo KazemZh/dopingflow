@@ -18,7 +18,7 @@ DEFAULTS = {"mace": ("mh-1", "omat_pbe"), "grace": ("GRACE-1L-OMAT", ""),
 CUSTOM = "(Custom checkpoint)"
 # Known examples, not an exhaustive compatibility matrix. The worker validates
 # the selected checkpoint/head. Custom heads remain possible.
-MACE_HEADS = ("", "omat_pbe", "matpes_pbe", "matpes_r2scan")
+MACE_HEADS = ("omat_pbe", "matpes_r2scan", "omol", "spice_wB97M", "rgd1_b3lyp", "oc20_usemppbe")
 
 
 def fallback_choices(backend):
@@ -55,7 +55,7 @@ def task_choices(backend, model):
     if backend == "uma":
         return ("omat", *sorted(_UMA_TASKS - {"omat"}))
     if backend == "mace":
-        return MACE_HEADS if model in ("mh-0", "mh-1") else ("",)
+        return MACE_HEADS if model in ("mh-0", "mh-1", "mace-mh-0", "mace-mh-1") else ("",)
     return ("",)
 
 
@@ -102,6 +102,84 @@ def validate_cards(cards):
         if not card["devices"] or not set(card["devices"]) <= {"cpu", "cuda"}:
             raise ValueError(f"Select CPU and/or GPU for {name}.")
     return cards
+
+
+def initial_queue(config, defaults):
+    """Expand legacy multi-device entries for display, preserving their labels."""
+    return [dict(card, devices=[device]) for card in initial_cards(config, defaults)
+            for device in card["devices"]]
+
+
+def _spec(card):
+    return (card["backend"], card["model"], card["task"], card["environment"],
+            int(card.get("gpu_id", 0)))
+
+
+def _identity(card):
+    device = card["devices"][0]
+    return (*_spec(card)[:4], int(card.get("gpu_id", 0)) if device == "cuda" else 0, device)
+
+
+def add_selections(queue, backend, checkpoints, heads_by_model, environment, device, gpu_id=0):
+    """Append explicit per-checkpoint heads, never a global Cartesian product."""
+    if backend not in FAMILY_LABELS or device not in ("cpu", "cuda"):
+        raise ValueError("Invalid model family or execution device.")
+    if not checkpoints:
+        raise ValueError("Select at least one checkpoint.")
+    new = [dict(row) for row in queue]
+    seen = {_identity(row) for row in new}
+    added = skipped = 0
+    for model in dict.fromkeys(checkpoints):
+        if not model and backend != "m3gnet":
+            raise ValueError("Enter a nonempty local checkpoint path.")
+        heads = heads_by_model.get(model, ())
+        if not heads:
+            raise ValueError(f"Select at least one task/head for {model or FAMILY_LABELS[backend]}.")
+        for task in dict.fromkeys(heads):
+            if backend == "mace" and model in ("mh-1", "mace-mh-1") and not task:
+                task = "omat_pbe"
+            card = dict(name=result_name(backend, model, task), backend=backend, model=model,
+                        task=task, environment=environment, devices=[device],
+                        gpu_id=int(gpu_id) if device == "cuda" else 0)
+            identity = _identity(card)
+            if identity in seen:
+                skipped += 1
+                continue
+            # Reuse an existing label for the same configuration on another
+            # device, so older CPU/GPU groups can round-trip unchanged.
+            existing = next((r for r in new if _spec(r) == _spec(card)), None)
+            if existing is not None:
+                card["name"] = existing["name"]
+            else:
+                base = card["name"]
+                names = {r["name"] for r in new}
+                suffix = 2
+                while card["name"] in names:
+                    card["name"] = f"{base} ({suffix})"
+                    suffix += 1
+            new.append(card)
+            seen.add(identity)
+            added += 1
+    return new, added, skipped
+
+
+def pack_queue(queue):
+    """Restore the existing TOML schema, including legacy CPU/GPU groups."""
+    groups = {}
+    for row in queue:
+        if len(row["devices"]) != 1:
+            raise ValueError("Each selected entry must have exactly one execution device.")
+        name = row["name"]
+        if name not in groups:
+            groups[name] = dict(row, devices=list(row["devices"]))
+        else:
+            old = groups[name]
+            if _spec(old) != _spec(row):
+                raise ValueError(f"Conflicting benchmark result label: {name}")
+            for device in row["devices"]:
+                if device not in old["devices"]:
+                    old["devices"].append(device)
+    return validate_cards(list(groups.values()))
 
 
 def main():
