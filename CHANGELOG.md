@@ -14,6 +14,10 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### DPA4C deployment
+- Catalog all 40 verified DPA4C checkpoints from the paper and OMol25-100M repositories; reuse the existing local model layout and download matching JSONs on bulk prefetch.
+- Prepare frozen or compressed CPU/CUDA archives via the CLI or DPA Model Manager, with per-model logs, atomic output, resume and explicit device-qualified aliases in every MLFF selector. Require a compatible newer DeePMD for the DPA4C extra.
+- Preserve original weights and custom checkpoint support; validate inference before production.
 ### Fixed
 - Restore missing Surface Pourbaix state-setting pack/unpack helpers, fixing the GUI import failure and normalizing grouped and legacy flat TOML settings before calculation.
 - Prepare real suffix-preserving DPA checkpoint paths for DeePMD's internal Path.resolve(), using cached hardlinks or atomic copies instead of symbolic links to extensionless Hugging Face blobs.

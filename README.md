@@ -50,9 +50,14 @@ pip install -e ".[mace]"
 # GRACE
 pip install -e ".[grace]"
 
-# DPA4 / DPA4C
+# DPA4
 pip install -e ".[dpa4]"
-python -m dopingflow.dpa_models --all  # Download all official materials checkpoints
+python -m dopingflow.dpa_models --backend dpa4
+
+# DPA4C (newer DeePMD required for paper presets and CPU compression)
+pip install -e ".[dpa4c]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
+python -m dopingflow.dpa_models --backend dpa4c
+python -m dopingflow.dpa_models --prepare cpu  # Optional: freeze + compress all 40
 
 # M3GNet
 pip install -e ".[m3gnet]"
@@ -1078,31 +1083,108 @@ or the supplied geometry, and records a warning.
 
 ## DPA4 and DPA4C (DeePMD-kit)
 
-Both are optional ASE energy/force/stress backends alongside M3GNet, UMA, MACE and GRACE. DPA4 prioritizes accuracy; DPA4C prioritizes throughput. Install in a dedicated environment:
+Both are optional ASE energy/force/stress backends alongside M3GNet, UMA, MACE and GRACE. DPA4 prioritizes accuracy; DPA4C prioritizes throughput.
+
+### Installation
+
+Use a dedicated Python 3.11 environment. DPA4's stable runtime can be installed with `pip install -e ".[dpa4,gui]"`. For the complete DPA4C catalog and CPU compression, install a newer DeePMD build:
 
 ```bash
-conda create -n dopingflow-dpa python=3.11 pip -y
-conda activate dopingflow-dpa
+conda create -n dopingflow-dpa-dev python=3.11 pip -y
+conda activate dopingflow-dpa-dev
 python -m pip install -U pip
-pip install -e ".[dpa4,gui]"
+python -m pip install -e ".[dpa4c,gui]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
+dp --version
+dp --pt-expt freeze --help
+```
+
+Omit `gui` for headless jobs. If upgrading an existing DPA environment, clone it first if you need to keep stable v3.2.0. DeePMD-kit **3.2.1.dev92+ge5a334047** was used successfully to export all 40 CPU-compressed DPA4C archives. v3.2.0 rejects the paper models' fixed Gaussian basis (`gaussian/fix`) and lacks CPU compression and `freeze --compress`. A later compatible release may work; confirm that the freeze help lists `--compress` and test one model before production. Consult the [development installation instructions](https://github.com/deepmodeling/deepmd-kit/blob/master/doc/install/easy-install-dev.md) and hardware-specific upstream requirements.
+
+### Download the pretrained checkpoints
+
+```bash
+python -m dopingflow.dpa_models --backend dpa4    # DPA4, HF cache
+python -m dopingflow.dpa_models --backend dpa4c   # all 40 DPA4C originals + JSON
+# Or download both:
 python -m dopingflow.dpa_models --all
 ```
 
-The pip command installs the shared DPA4/DPA4C runtime; the following command downloads both official materials checkpoint catalogs in the same environment. Omit `gui` for headless HPC. The download step may be skipped if first-use downloading is preferred. The GUI DPA Model Manager page can also prefetch both catalogs and show cache status. The convenience script `python install_dpa.py` remains available as an alternative. The `dpa4c` extra installs the same DeePMD-kit/PyTorch dependencies. See the [DeePMD installation guide](https://docs.deepmodeling.org/projects/deepmd/en/latest/getting-started/install.html) for hardware-specific installation. Choose a versioned pretrained model from [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) or [DPA4C-OMat](https://huggingface.co/deepmodelingcommunity/DPA4C-OMat) in the GUI or TOML. DopingFlow discovers published materials checkpoints, downloads the selected weights on first use and reuses the Hugging Face cache (`HF_HOME` can point to shared HPC storage). Run `python -m dopingflow.dpa_models --list` to see the catalog, or `--backend dpa4c` to prefetch only DPA4C. The `--all` command discovers each live catalog independently and downloads available weights even if another catalog is unavailable. A documentation-only DPA4C repository is skipped with an informational message and a successful exit if all available downloads succeed. Genuine catalog or download failures still return a nonzero exit status. DPA4C choices depend on published .pt files; no guessed fallback filename is offered. The GUI also supports validated custom local checkpoints. DopingFlow prepares a suffix-preserving hardlink (or cached copy if necessary) for DeePMD when a checkpoint is a symlink to an extensionless Hugging Face blob; no additional download is needed. Official materials checkpoints are single-task, so their head is automatic; leave `task` empty. Architecture presets are not pretrained weights. The checkpoint defines the architecture; choose the matching family label.
+The DPA4 catalog discovers the published [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) weights. DPA4C uses the exact verified names in these two repositories, not the documentation-only DPA4C-OMat repository:
+
+| Source / dataset | Sizes |
+|---|---|
+| [DPA4C-Paper](https://huggingface.co/OutisLi/DPA4C-Paper): OMat24, MatPES, NLH-OMat24, NLH-SiC, OMol25, Les-OMol25, Sog-OMol25 | Nano, Mini, Neo, Air, Plus (35) |
+| [DPA4C-OMol](https://huggingface.co/deepmodelingcommunity/DPA4C-OMol): OMol25-100M-v20260820 | Nano, Mini, Neo, Air, Plus (5) |
+
+The two molecular releases are kept distinct. The LMDB dataset is not needed for inference. Check upstream model licenses and training domains. OMat24 and MatPES are materials starting points; specialized SiC and molecular variants are not universal replacements for them. OMol models may require explicit charge/spin inputs; DopingFlow does not infer a molecule's charge or spin multiplicity automatically. Do not mix model families when subtracting energies.
+
+DPA4 uses the Hugging Face cache (`HF_HOME` may point to shared storage). DPA4C uses this directory layout by default:
+
+```text
+~/ML_models/DPA4C/
+  Paper/                  # 35 .pt and JSON pairs
+  OMol25/                 # five .pt and JSON pairs
+  Frozen/CPU/             # optional uncompressed .pt2
+  Frozen/GPU/
+  Compressed/CPU/         # compressed CPU .pt2
+  Compressed/GPU/         # compressed CUDA .pt2
+  Logs/CPU/               # export logs
+  Logs/GPU/
+```
+
+If you already downloaded or exported models using this layout, DopingFlow detects and reuses them without downloading or converting again. Set `DOPINGFLOW_DPA4C_HOME` before launching the GUI or CLI to use a different local/shared directory. Manual download (equivalent for the currently verified catalog):
+
+```bash
+hf download OutisLi/DPA4C-Paper --include "*.pt" --include "*.json" --local-dir ~/ML_models/DPA4C/Paper
+hf download deepmodelingcommunity/DPA4C-OMol --include "*.pt" --include "*.json" --local-dir ~/ML_models/DPA4C/OMol25
+```
+
+Original weights can also download on first use; bulk download fetches the JSON configurations too. Run `python -m dopingflow.dpa_models --list --backend dpa4c` to list the 40 original names.
+
+### Prepare frozen and compressed models
+
+Compression tabulates radial functions and exports an inference archive; it reduces computational work, not disk size, and does not retrain the model. Keep the originals. First prepare one model for the target device, then all:
+
+```bash
+# CPU: test one model
+python -m dopingflow.dpa_models --prepare cpu --model DPA4C-Neo-OMat24
+# CPU: all 40 (existing nonempty archives are skipped)
+python -m dopingflow.dpa_models --prepare cpu --threads 4
+# Optional: uncompressed frozen CPU versions
+python -m dopingflow.dpa_models --prepare cpu --format frozen
+# On a compatible CUDA machine, export for GPU instead
+python -m dopingflow.dpa_models --prepare cuda --gpu-id 0
+```
+
+Preparation uses the current environment's DeePMD in separate subprocesses, `freeze --compress` for compressed exports, or plain freeze for uncompressed exports. It preserves original files, logs each conversion, and reports failures after processing the remaining models. `--force` regenerates existing archives; otherwise nonempty files are reused (presence is not an inference test). CPU and GPU exports are not interchangeable. Inference precision settings are kept at full float32 during export (TF32 and AMP disabled); four CPU threads are a starting point, not a performance optimum. The 40 CPU archives in the initial export occupied about 4.4 GiB; allow sufficient storage, including temporary exports. The latest upstream [freeze](https://docs.deepmodeling.com/projects/deepmd/en/latest/freeze/freeze.html), [compression](https://docs.deepmodeling.com/projects/deepmd/en/latest/freeze/compress.html), and [DPA4C](https://docs.deepmodeling.com/projects/deepmd/en/latest/model/dpa4c.html) guides explain the deployment options.
+
+Equivalent manual CPU preparation for one checkpoint:
+
+```bash
+cd ~/ML_models/DPA4C
+mkdir -p Compressed/CPU
+CUDA_VISIBLE_DEVICES="" DEVICE=cpu DP_CUDA_INFER=0 DP_TF32_INFER=0 DP_AMP_INFER=0 \
+dp --pt-expt freeze -c Paper/DPA4C-Neo-OMat24.pt \
+    -o Compressed/CPU/DPA4C-Neo-OMat24-compressed --compress
+```
+
+### Select in the GUI or TOML
+
+Launch Streamlit in the same environment. The **DPA Model Manager** page lists original checkpoints and local CPU/CUDA frozen/compressed archives, lets you download either family, and prepares one, several, or all DPA4C models. Each MLFF section uses the same checkpoint dropdown. Select `dpa4c`, then an original model or a prepared entry labelled e.g. **DPA4C-Neo-OMat24 | compressed | CPU**. Only existing prepared files are offered, and the calculator's device must match the export. An existing input retains its saved alias even if the corresponding file is absent. There is no silent fallback to a different checkpoint. Custom local .pt or .pt2 files remain supported.
 
 ```toml
 [scan]
-backend = "dpa4"
-model = "DPA4-Neo-OMat24-v20260805"
-task = "" # exact head for multi-task models, otherwise empty
-device = "cpu" # or "cuda"
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
 gpu_id = 0
 ```
 
-For DPA4C, use `backend = "dpa4c"` and the matching DPA4C checkpoint. Both accept local `.pt` energy checkpoints or compatible `.pt2` exports; absolute paths are recommended. Export for the runtime device; CPU and CUDA .pt2 exports are not interchangeable. Consult the upstream [DPA4](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4.html) and [DPA4C](https://docs.deepmodeling.org/projects/deepmd/en/latest/model/dpa4c.html) guides. DopingFlow automatically downloads named official weights, but does not freeze, compress or fine-tune models. Review the upstream model licenses (DPA4-OMat24 is CC BY-NC 4.0) before use. The catalog is for materials models, not the separate OMol molecular releases.
+For the original use `model = "DPA4C-Neo-OMat24"`; for a frozen archive use `dpa4c:frozen:cpu:DPA4C-Neo-OMat24`, or replace `cpu` with `cuda` for a matching GPU archive. DPA4 continues to use e.g. `backend = "dpa4"`, `model = "DPA4-Neo-OMat24-v20260805"`. Catalogued models are single-task; leave `task` empty. For a trusted custom multi-task checkpoint supply the exact task/head. DopingFlow automatically prepares suffix-preserving paths for Hugging Face symlinks.
 
-The same options apply to references, screening, relaxation, sequential doping, vacancies (including independent MC search and finalization), site-preference pair scans and ordering MC, surface screening/refinement, segregation, surface-state/Pourbaix screening and leaching. Formation energies, phase diagrams and CCE/composition calibration use the resulting energies. Use identical checkpoints, heads and energy conventions for directly subtracted energies; regenerate references/calibration and affected outputs when switching models. Mixed search/refinement is allowed, but do not subtract energies across models. Prefer separate processes when changing DeePMD CPU/CUDA settings.
+The shared options apply to references, screening, relaxation, sequential doping, vacancies (independent MC search and finalization), site-preference pair scans and ordering MC, surface screening/refinement, segregation, surface-state/Pourbaix screening and leaching. Formation energies, phase diagrams and CCE/composition calibration use the resulting energies. Use identical checkpoints, heads and energy conventions for directly subtracted energies; regenerate references/calibration and affected outputs when switching model or deployment. Mixed search/refinement is allowed, but do not subtract energies across models. Prefer separate processes when changing DeePMD CPU/CUDA settings.
 
-Bandgap, oxidation-state and electronic conductivity predictors remain separate methods. Validate element coverage and bulk, vacancy, slab, adsorbate and molecular energies before production: materials-only training does not guarantee accurate O2, H2, H2O or CO energies.
+Bandgap, oxidation-state and electronic conductivity predictors remain separate methods. Validate element coverage and bulk, vacancy, slab, adsorbate and molecular energies before production: materials-only training does not guarantee accurate O2, H2, H2O or CO energies. Benchmark original vs compressed energy, forces, stress, relative defect energies and warmed-up runtime; export success alone is not evidence of accuracy or speedup.
 
-See [DPA examples](examples/dpa_backends/README.md) for all calculator sections.
+See [DPA examples](examples/dpa_backends/README.md) and [documentation](docs/source/dpa_backends.rst) for all calculator sections.

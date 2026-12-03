@@ -1,4 +1,4 @@
-"""Install DopingFlow's DPA runtime and prefetch both official materials catalogs."""
+"""Install DopingFlow's DPA runtime and prefetch both DPA model catalogs."""
 from __future__ import annotations
 
 import argparse
@@ -13,9 +13,10 @@ def main(argv=None):
     parser.add_argument("--no-download", action="store_true", help="Install dependencies only; download models on first use.")
     args = parser.parse_args(argv)
     root = Path(__file__).resolve().parent
-    extras = "dpa4" if args.no_gui else "dpa4,gui"
+    extras = "dpa4c" if args.no_gui else "dpa4c,gui"
     subprocess.run(
-        [sys.executable, "-m", "pip", "install", "-e", f".[{extras}]"],
+        [sys.executable, "-m", "pip", "install", "-e", f".[{extras}]", "--pre",
+         "--extra-index-url", "https://deepmodeling.github.io/deepmd-kit/simple"],
         cwd=root, check=True,
     )
     if not args.no_download:

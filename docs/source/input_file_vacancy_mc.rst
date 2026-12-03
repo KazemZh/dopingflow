@@ -133,7 +133,7 @@ The search calculator is independent of the final calculator::
    mc_device = "cuda"
    mc_gpu_id = 0
 
-Both search and finalization can select ``dpa4`` or ``dpa4c`` with a versioned official model name or custom local
+Both search and finalization can select ``dpa4`` or ``dpa4c`` with a catalogued model name, a DPA4C device-specific deployment alias (e.g. ``dpa4c:compressed:cpu:DPA4C-Neo-OMat24``), or custom local
 checkpoint and optional custom head (see :doc:`dpa_backends`).
 
 ``vacancies-mc-search`` checks and builds only this calculator. The ordinary
