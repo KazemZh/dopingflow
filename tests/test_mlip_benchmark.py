@@ -228,3 +228,86 @@ def test_gui_single_model_picker_add_remove_and_save(tmp_path, monkeypatch):
     assert {(m["model"],m["task"]) for m in saved}=={
         ("small",""),("large",""),("mh-1","omat_pbe"),("mh-1","matpes_r2scan")}
     assert any(w.label=="Run benchmark" for w in app.button)
+
+
+def test_dpa4c_benchmark_catalog_and_device_matching(tmp_path, monkeypatch):
+    from dopingflow import dpa_models as d
+    from dopingflow.benchmark_catalog import (fallback_choices, discover_choices,
+        choices_for_device, checkpoint_label, add_selections, pack_queue)
+    from dopingflow.mlip_benchmark import jobs
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    original = "DPA4C-Neo-OMat24"
+    cpu = d.deployment_alias(original, "compressed", "cpu")
+    gpu = d.deployment_alias(original, "compressed", "cuda")
+    for alias in (cpu, gpu):
+        target = d.deployment_path(alias)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"test archive")
+    choices = fallback_choices("dpa4c")
+    assert len(choices) == 42
+    assert set(discover_choices("dpa4c")) == set(choices)
+    assert original in choices_for_device(choices, "cpu")
+    assert cpu in choices_for_device(choices, "cpu")
+    assert gpu not in choices_for_device(choices, "cpu")
+    assert gpu in choices_for_device(choices, "cuda")
+    assert checkpoint_label(cpu) == "DPA4C-Neo-OMat24 | compressed | CPU"
+    queue, added, skipped = add_selections([], "dpa4c", [original, cpu],
+        {original: [""], cpu: [""]}, "dpa4c", "cpu")
+    assert (added, skipped) == (2, 0)
+    config = dict(models=pack_queue(queue), environments={"dpa4c": {"manager": "current"}})
+    assert {job["model"] for job, env in jobs(config, tmp_path)} == {original, cpu}
+    with pytest.raises(ValueError, match="targets cpu"):
+        add_selections([], "dpa4c", [cpu], {cpu: [""]}, "dpa4c", "cuda")
+    config["models"][1]["devices"] = ["cuda"]
+    with pytest.raises(ValueError, match="targets cpu"):
+        jobs(config, tmp_path)
+
+
+def test_dpa4c_benchmark_metadata_fingerprints_resolved_archive(tmp_path, monkeypatch):
+    from dopingflow import dpa_models as d
+    from dopingflow.benchmark_worker import metadata
+    import hashlib
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    alias = d.deployment_alias("DPA4C-Neo-OMat24", "compressed", "cpu")
+    path = d.deployment_path(alias)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"first")
+    job = dict(backend="dpa4c", model=alias, device="cpu")
+    first = metadata(job)
+    assert first["checkpoint_sha"] == hashlib.sha256(b"first").hexdigest()
+    assert "dpa_models.py" in first["code"]
+    path.write_bytes(b"second")
+    assert metadata(job)["checkpoint_sha"] != first["checkpoint_sha"]
+
+
+def test_gui_dpa4c_benchmark_prepared_picker(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    from dopingflow import dpa_models as d
+    import toml
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path / "models"))
+    original = "DPA4C-Neo-OMat24"
+    alias = d.deployment_alias(original, "compressed", "cpu")
+    target = d.deployment_path(alias)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"test archive")
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Clear all models").click().run()
+    next(w for w in app.selectbox if w.label == "Model family").select("dpa4c").run()
+    assert not app.exception
+    picker = next(w for w in app.multiselect if w.label == "Checkpoint / sub-model")
+    picker.set_value([original, alias]).run()
+    assert not app.exception
+    next(w for w in app.button if "Add model" in w.label).click().run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    config = toml.load(tmp_path / "benchmark.toml")["mlip_benchmark"]
+    assert {m["model"] for m in config["models"]} == {original, alias}
+    assert all(m["devices"] == ["cpu"] for m in config["models"])
+    assert config["environments"]["dpa4c"]["name"] == "dopingflow-dpa-dev"

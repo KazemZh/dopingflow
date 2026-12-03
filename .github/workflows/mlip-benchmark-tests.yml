@@ -1,12 +1,17 @@
 name: MLIP benchmark core tests
 on:
   push:
-    branches: ["feature/mlip-benchmarking"]
+    branches: ["feature/mlip-benchmarking", "feature/dpa4-dpa4c-backends"]
   pull_request:
     paths:
       - "src/dopingflow/*benchmark*.py"
       - "src/dopingflow/environments.py"
       - "tests/test_mlip_benchmark.py"
+      - "tests/test_dpa_backends.py"
+      - "src/dopingflow/dpa_models.py"
+      - "src/dopingflow/ml_backends.py"
+      - "gui/gui_config.py"
+      - "gui/pages/0_MLIP_Benchmarking.py"
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -17,5 +22,5 @@ jobs:
           python-version: "3.11"
       - run: pip install -e ".[benchmark,gui,dev]"
       - run: python -m compileall -q src/dopingflow gui/pages/0_MLIP_Benchmarking.py
-      - run: pytest -q tests/test_mlip_benchmark.py
+      - run: pytest -q tests/test_mlip_benchmark.py tests/test_dpa_backends.py
       - run: dopingflow mlip-benchmark --help
