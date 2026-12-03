@@ -40,7 +40,7 @@ name = "dopingflow-dpa"
 
 [mlip_benchmark.environments.dpa4c]
 manager = "conda"
-name = "dopingflow-dpa"
+name = "dopingflow-dpa-dev"
 
 [mlip_benchmark.environments.dft]
 manager = "conda"
@@ -71,3 +71,17 @@ backend = "m3gnet"
 name = "DPA-4"
 backend = "dpa4"
 model = "DPA4-Neo-OMat24-v20260805"
+
+# Prepare first: python -m dopingflow.dpa_models --prepare cpu --model DPA4C-Neo-OMat24
+# Uncomment both entries to compare original and compressed inference.
+# [[mlip_benchmark.models]]
+# name = "DPA4C Neo OMat24 original"
+# backend = "dpa4c"
+# model = "DPA4C-Neo-OMat24"
+# devices = ["cpu"]
+#
+# [[mlip_benchmark.models]]
+# name = "DPA4C Neo OMat24 compressed CPU"
+# backend = "dpa4c"
+# model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+# devices = ["cpu"]

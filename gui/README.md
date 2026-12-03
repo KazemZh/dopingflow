@@ -315,7 +315,7 @@ MC command runs.
 
 The MLFF editor is backend-aware: switching backend also switches the associated
 model/task controls. M3GNet uses its default model without a head; GRACE exposes
-only GRACE checkpoints; DPA4/DPA4C expose official versioned checkpoints with automatic single-task head or custom paths; UMA exposes UMA model + task; and MACE exposes the MACE
+only GRACE checkpoints; DPA4/DPA4C expose catalogued original checkpoints, available device-specific DPA4C exports, automatic single-task head or custom paths; UMA exposes UMA model + task; and MACE exposes the MACE
 model catalogue or a custom checkpoint, with the head field enabled only where
 relevant. Backend-specific model/task values are not reused across backends.
 
@@ -398,13 +398,43 @@ workflows keep the Sphinx guides synchronized.
 
 ## DPA4 / DPA4C in the GUI
 
-Install the DPA runtime and GUI, then download both official materials checkpoint catalogs from the repository root:
+Use a compatible environment (the complete DPA4C CPU export was tested with
+DeePMD-kit 3.2.1.dev92+ge5a334047). From the repository root:
 
 ```bash
-pip install -e ".[dpa4,gui]"
+python -m pip install -e ".[dpa4c,gui]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
 python -m dopingflow.dpa_models --all
+python -m dopingflow.dpa_models --prepare cpu
 ```
 
-The `dpa4c` extra installs the same runtime. You can skip the download step for automatic first-use downloads.
+For stable DPA4 only, install `.[dpa4,gui]` and use `--backend dpa4`.
+Restart Streamlit after pulling. Use the CLI commands above to download and
+prepare DPA4C originals. The MLIP Benchmarking page and all MLFF selectors
+show catalog originals and available CPU/CUDA exports.
+Existing files under `~/ML_models/DPA4C/Paper`, `OMol25`,
+`Frozen/CPU`, `Frozen/GPU`, `Compressed/CPU` and `Compressed/GPU`
+are detected; no duplicate download or export is needed. Set
+`DOPINGFLOW_DPA4C_HOME` before launching GUI/CLI for a different root.
+Use the same root in the GUI and separately launched jobs. CPU and CUDA exports must
+match the selected calculator device. Existing nonempty archives are
+reused unless regeneration is selected.
 
- Restart Streamlit after pulling so cached backend choices refresh. Select `dpa4` or `dpa4c` in Input Builder references/scan/relax/vacancies, Staged Vacancy MC search/finalization, Dopant Site Preference pair/ordering MC, Surface Screening/Refinement, Surface Segregation, Surface Pourbaix screening, and Dopant Leaching. Select an official versioned materials checkpoint from the dropdown; weights download and cache on first use, and the head is automatically single-task. The download command above optionally prefetches checkpoints for offline use; otherwise the selected model downloads automatically. Cached Hugging Face checkpoints are automatically prepared for DeePMD inference even when their snapshot paths are symbolic links to extensionless blobs. A documentation-only DPA4C repository yields no automatic checkpoint choices; genuine download failures remain visible. To use a fine-tuned model, select Custom checkpoint path and enter a local .pt or device-matched .pt2 file and its exact head if required. Save input.toml and run in the environment with DeePMD installed. Independent electronic-structure methods remain unchanged. For corrections use the same reference/calibration checkpoint and head as the structures. See [examples](../examples/dpa_backends/README.md).
+Select `dpa4c` and a model entry such as
+`DPA4C-Neo-OMat24 | compressed | CPU`. The saved model value is
+`dpa4c:compressed:cpu:DPA4C-Neo-OMat24`; originals use their plain name.
+This applies to Input Builder references/scan/relax/vacancies, Staged Vacancy
+MC search/finalization, Dopant Site Preference pair/ordering MC,
+Surface Screening/Refinement, Surface Segregation, Surface Pourbaix screening,
+and Dopant Leaching. The same selection automatically applies to workflows
+using these settings, including sequential doping and reference/calibration
+calculations. No prepared archive is silently replaced with a different model.
+Custom checkpoint paths and task/head selection remain available.
+
+Electronic-property predictors remain independent. Check the original training
+domain (especially molecular charge/spin and specialized SiC weights),
+upstream licenses, and the numerical accuracy and speed of prepared archives.
+Use the same checkpoint and deployment for energy differences and corrections.
+See the [main README](../README.md#dpa4-and-dpa4c-deepmd-kit) for direct
+download, preparation, and TOML commands.
+
+In MLIP Benchmarking, map DPA4C to a compatible development environment (e.g. `dopingflow-dpa-dev`), choose the execution device, refresh the checkpoint list if necessary and add original/compressed models separately. Device-qualified archives are limited to the matching device. The existing multi-environment benchmark workflow is retained.

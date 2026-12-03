@@ -8,13 +8,14 @@ from dopingflow.ml_backends import (
     _MACE_FALLBACK_MODELS, _GRACE_MODELS, _UMA_MODELS, _UMA_TASKS,
     get_mace_model_choices,
 )
-from dopingflow.dpa_models import _FALLBACK, _catalog_path, is_dpa_model_name
+from dopingflow.dpa_models import (_FALLBACK, _catalog_path, is_dpa_model_name,
+    DPA4C_SOURCES, available_dpa_deployments, deployment_spec)
 
 FAMILY_LABELS = {"mace": "MACE", "grace": "GRACE", "uma": "UMA",
                  "m3gnet": "M3GNet", "dpa4": "DPA-4", "dpa4c": "DPA-4C"}
 DEFAULTS = {"mace": ("mh-1", "omat_pbe"), "grace": ("GRACE-1L-OMAT", ""),
             "uma": ("uma-s-1p2", "omat"), "m3gnet": ("", ""),
-            "dpa4": ("DPA4-Neo-OMat24-v20260805", ""), "dpa4c": ("", "")}
+            "dpa4": ("DPA4-Neo-OMat24-v20260805", ""), "dpa4c": ("DPA4C-Neo-OMat24", "")}
 CUSTOM = "(Custom checkpoint)"
 # Known examples, not an exhaustive compatibility matrix. The worker validates
 # the selected checkpoint/head. Custom heads remain possible.
@@ -31,7 +32,9 @@ def fallback_choices(backend):
         return tuple(sorted(_UMA_MODELS))
     if backend == "m3gnet":
         return ("",)
-    if backend in ("dpa4", "dpa4c"):
+    if backend == "dpa4c":
+        return (*sorted(DPA4C_SOURCES), *available_dpa_deployments(backend))
+    if backend == "dpa4":
         try:
             values = tuple(n for n in json.loads(_catalog_path(backend).read_text())
                            if is_dpa_model_name(n, backend))
@@ -47,8 +50,17 @@ def discover_choices(backend):
         return get_mace_model_choices()
     if backend in ("dpa4", "dpa4c"):
         from dopingflow.dpa_models import get_dpa_model_choices
-        return get_dpa_model_choices(backend)
+        return (*get_dpa_model_choices(backend), *available_dpa_deployments(backend))
     return fallback_choices(backend)
+
+
+def checkpoint_label(model):
+    spec = deployment_spec(model)
+    return f"{spec[2]} | {spec[0]} | {spec[1].upper()}" if spec else model
+
+
+def choices_for_device(choices, device):
+    return tuple(m for m in choices if not deployment_spec(m) or deployment_spec(m)[1] == device)
 
 
 def task_choices(backend, model):
@@ -69,7 +81,7 @@ def result_name(backend, model, task):
     family = FAMILY_LABELS[backend]
     if backend == "m3gnet":
         return family
-    label = Path(model).name if model and not is_dpa_model_name(model) else model
+    label = Path(model).name if model and not is_dpa_model_name(model) else checkpoint_label(model)
     name = f"{family} {label}" if label else family
     return f"{name} / {task}" if task else name
 
@@ -101,6 +113,9 @@ def validate_cards(cards):
             raise ValueError(f"Select a checkpoint or enter its path for {name}.")
         if not card["devices"] or not set(card["devices"]) <= {"cpu", "cuda"}:
             raise ValueError(f"Select CPU and/or GPU for {name}.")
+        spec = deployment_spec(card["model"])
+        if spec and (card["backend"] != "dpa4c" or set(card["devices"]) != {spec[1]}):
+            raise ValueError(f"{name}: prepared DPA4C archive targets {spec[1]}.")
     return cards
 
 
@@ -132,6 +147,9 @@ def add_selections(queue, backend, checkpoints, heads_by_model, environment, dev
     for model in dict.fromkeys(checkpoints):
         if not model and backend != "m3gnet":
             raise ValueError("Enter a nonempty local checkpoint path.")
+        spec = deployment_spec(model)
+        if spec and (backend != "dpa4c" or spec[1] != device):
+            raise ValueError(f"Prepared DPA4C archive {model} targets {spec[1]}, not {device}.")
         heads = heads_by_model.get(model, ())
         if not heads:
             raise ValueError(f"Select at least one task/head for {model or FAMILY_LABELS[backend]}.")

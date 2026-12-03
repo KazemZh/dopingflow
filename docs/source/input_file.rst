@@ -886,7 +886,7 @@ Specifies the pretrained model variant used by the selected backend.
 
 An omitted, empty, or ``"default"`` value is normalized to a compatible model:
 ``default`` for M3GNet, ``uma-s-1p2`` for UMA, ``small`` for MACE, and
-``GRACE-1L-OMAT`` for GRACE. DPA4 and DPA4C accept a versioned official model name (automatic download)
+``GRACE-1L-OMAT`` for GRACE. DPA4 and DPA4C accept a catalogued original model name (automatic download), a DPA4C deployment alias such as ``dpa4c:compressed:cpu:DPA4C-Neo-OMat24``
 or a local ``.pt`` or ``.pt2`` checkpoint (choose a model explicitly in TOML). See :doc:`dpa_backends`.
 
 Behavior depends on backend:
@@ -1220,7 +1220,7 @@ Specifies the pretrained model variant used by the selected relaxation backend.
 
 An omitted, empty, or ``"default"`` value is normalized to a compatible model:
 ``default`` for M3GNet, ``uma-s-1p2`` for UMA, ``small`` for MACE, and
-``GRACE-1L-OMAT`` for GRACE. DPA4 and DPA4C accept a versioned official model name (automatic download)
+``GRACE-1L-OMAT`` for GRACE. DPA4 and DPA4C accept a catalogued original model name (automatic download), a DPA4C deployment alias such as ``dpa4c:compressed:cpu:DPA4C-Neo-OMat24``
 or a local ``.pt`` or ``.pt2`` checkpoint (choose a model explicitly in TOML). See :doc:`dpa_backends`.
 
 Behavior depends on backend:

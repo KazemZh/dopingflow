@@ -135,7 +135,7 @@ Notes:
 - The available MACE aliases are discovered from the installed ``mace-torch``
   package. A local checkpoint path can be used instead of an alias.
 - Official models are downloaded and cached automatically on first use,
-  including versioned DPA4/DPA4C materials models.
+  including DPA4 originals, all 40 DPA4C originals, and available DPA4C CPU/CUDA frozen/compressed aliases.
 
 +----------+-----------+--------+----------------------+------------------+
 | Backend  | Framework | GPU    | Strength             | Notes            |
@@ -363,3 +363,8 @@ Notes and Limitations
 
 - Sampling mode does not guarantee discovery of the global minimum but
   efficiently identifies low-energy candidates for subsequent relaxation.
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.

@@ -34,13 +34,17 @@ def metadata(job):
         except md.PackageNotFoundError:
             pass
     checkpoint = Path(job.get("model", "")).expanduser()
+    if job["backend"] in ("dpa4", "dpa4c"):
+        from dopingflow.dpa_models import is_dpa_model_name, resolve_dpa_checkpoint
+        if is_dpa_model_name(job.get("model", "")):
+            checkpoint = resolve_dpa_checkpoint(job["model"])
     checkpoint_sha = None
     if checkpoint.is_file():
         with checkpoint.open("rb") as handle:
             checkpoint_sha = hashlib.file_digest(handle, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else _file_hash(handle)
     source = Path(__file__).resolve().parent
     code = {name: hashlib.sha256((source / name).read_bytes()).hexdigest()
-            for name in ("benchmark_worker.py", "ml_backends.py", "environments.py")}
+            for name in ("benchmark_worker.py", "ml_backends.py", "environments.py", "dpa_models.py")}
     return dict(python=sys.version, executable=sys.executable, prefix=sys.prefix,
                 packages=packages, platform=platform.platform(), machine=platform.machine(),
                 processor=platform.processor(), hostname=platform.node(),

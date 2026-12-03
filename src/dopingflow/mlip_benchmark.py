@@ -147,12 +147,15 @@ def jobs(config, root):
         if env not in envs:
             raise ValueError(f"Missing environment mapping: {env}")
         checkpoint = str(model.get("model", ""))
-        from dopingflow.dpa_models import is_dpa_model_name
+        from dopingflow.dpa_models import is_dpa_model_name, deployment_spec
         if not is_dpa_model_name(checkpoint) and ("/" in checkpoint or "\\" in checkpoint or Path(checkpoint).suffix in (".pt", ".pt2", ".model", ".pth")):
             checkpoint = str((Path(root) / Path(checkpoint).expanduser()).absolute())
         for device in model.get("devices", config.get("devices", ["cpu"])):
             if device not in ("cpu", "cuda"):
                 raise ValueError("Device must be cpu or cuda")
+            spec = deployment_spec(checkpoint)
+            if spec and (backend != "dpa4c" or device != spec[1]):
+                raise ValueError(f"{name}: prepared DPA4C archive targets {spec[1]}, not {device}.")
             j = dict(common, backend=backend, model=checkpoint, task=str(model.get("task", "")),
                      name=name, device=device, gpu_id=_positive_int(model.get("gpu_id", 0), "gpu_id", 0))
             result.append((j, envs[env]))

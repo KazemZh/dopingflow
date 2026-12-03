@@ -20,8 +20,11 @@ Examples::
 
    pip install -e ".[mace]"
    pip install -e ".[grace]"
-   pip install -e ".[dpa4]"  # DPA4/DPA4C shared runtime
-   python -m dopingflow.dpa_models --all  # Download both materials checkpoint catalogs
+   pip install -e ".[dpa4]"  # Stable DPA4
+   python -m dopingflow.dpa_models --backend dpa4
+   pip install -e ".[dpa4c]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
+   python -m dopingflow.dpa_models --backend dpa4c  # All 40 original DPA4C checkpoints
+   python -m dopingflow.dpa_models --prepare cpu  # Optional compressed CPU exports
    pip install -e ".[m3gnet]"
    pip install -e ".[uma]"
    pip install -e ".[alignn]"
@@ -29,7 +32,7 @@ Examples::
    pip install -e ".[corrections]"
    pip install -e ".[dev]"
 
-For DPA with the GUI use ``pip install -e ".[dpa4,gui]"``. The checkpoint download command is optional when first-use downloading is preferred. For checkpoint selection, device-specific exports and examples, see :doc:`dpa_backends`.
+For DPA4 with the GUI use ``pip install -e ".[dpa4,gui]"``. For DPA4C use ``.[dpa4c,gui]`` with the development package index above. The original checkpoint download command is optional when first-use downloading is preferred; prepared archives are explicit. For checkpoint selection, device-specific exports and examples, see :doc:`dpa_backends`.
 
 Verify the CLI::
 

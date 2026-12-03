@@ -14,6 +14,10 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### DPA4C deployment
+- Catalog all 40 verified DPA4C originals and reuse existing device-specific frozen/compressed archives in all MLFF selectors and MLIP Benchmarking.
+- Prepare CPU/CUDA exports with the CLI, preserving existing files and individual logs; retain the removal of the standalone DPA Model Manager.
+- Use a compatible newer DeePMD build for DPA4C; validate inference before production.
 ### Removed
 - Remove the standalone DPA Model Manager GUI page and its cache-status display; retain automatic model discovery, first-use downloads, and optional CLI prefetch.
 ### Fixed

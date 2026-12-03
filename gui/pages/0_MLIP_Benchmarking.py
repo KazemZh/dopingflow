@@ -11,7 +11,7 @@ from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status
 from dopingflow.benchmark_plots import figures
 from dopingflow.environments import discover_conda_environments, run_worker
 from dopingflow.benchmark_catalog import (FAMILY_LABELS, CUSTOM, DEFAULTS, fallback_choices,
-    task_choices, initial_queue, add_selections, pack_queue)
+    task_choices, initial_queue, add_selections, pack_queue, checkpoint_label, choices_for_device)
 
 st.set_page_config(page_title="MLIP Benchmarking", layout="wide")
 st.title("MLIP Benchmarking & Model Selection")
@@ -42,7 +42,8 @@ spin = b.selectbox("Spin polarization", ["auto","true","false"], index=["auto","
 st.subheader("2. Environment mapping")
 env_rows = []
 for name in (*BACKENDS,"dft"):
-    default = "dopingflow-dpa" if name.startswith("dpa") else f"dopingflow-{name}"
+    default = ("dopingflow-dpa-dev" if name == "dpa4c" else
+               "dopingflow-dpa" if name == "dpa4" else f"dopingflow-{name}")
     e = cfg.get("environments",{}).get(name, {"manager":"conda","name":default})
     manager = e.get("manager","current")
     env_rows.append(dict(key=name, manager="conda-prefix" if manager=="conda" and e.get("prefix") else manager,
@@ -114,7 +115,13 @@ with st.container(border=True):
             except Exception as exc:
                 right.warning(f"Could not refresh model catalog: {exc}")
         right.caption("Initial catalog: workflow-known checkpoints. Refresh to query the mapped environment.")
-    choices = list(catalogs.get(catalog_id, fallback_choices(backend)))
+    device = right.selectbox("Execution device", ["cpu","cuda"],
+        format_func=lambda v: "CPU" if v=="cpu" else "GPU (CUDA)", key=key+":device")
+    gpu_id = right.number_input("GPU index", min_value=0, step=1, value=0,
+                                disabled=device!="cuda", key=key+":gpu")
+    choices = list(choices_for_device(catalogs.get(catalog_id, fallback_choices(backend)), device))
+    if backend == "dpa4c":
+        right.caption("Originals and available device-matched exports. Prepare missing archives with python -m dopingflow.dpa_models --prepare cpu (or cuda) in a compatible DeePMD environment.")
     checkpoints = []
     heads_by_model = {}
     if backend == "m3gnet":
@@ -128,7 +135,8 @@ with st.container(border=True):
         default = DEFAULTS[backend][0]
         defaults = [default] if default in choices else ([choices[0]] if choices and choices[0]!=CUSTOM else [])
         picked = left.multiselect("Checkpoint / sub-model", choices, default=defaults,
-                                  key=key+":checkpoints")
+                                  key=key+":checkpoints:"+device if backend == "dpa4c" else key+":checkpoints",
+                                  format_func=checkpoint_label)
         for model in picked:
             custom = model == CUSTOM
             actual = model
@@ -136,7 +144,7 @@ with st.container(border=True):
                 actual = left.text_input("Local checkpoint path", key=key+":custom").strip()
             checkpoints.append(actual)
             heads = list(task_choices(backend, actual))
-            multihead = backend=="mace" and (heads != [""] or custom)
+            multihead = (backend=="mace" and (heads != [""] or custom)) or (backend in ("dpa4","dpa4c") and custom)
             if multihead or backend=="uma":
                 head_options = list(dict.fromkeys(heads))
                 if multihead:
@@ -155,10 +163,6 @@ with st.container(border=True):
             else:
                 heads_by_model[actual] = [""]
                 left.caption(f"{model}: automatic/default head.")
-    device = right.selectbox("Execution device", ["cpu","cuda"],
-        format_func=lambda v: "CPU" if v=="cpu" else "GPU (CUDA)", key=key+":device")
-    gpu_id = right.number_input("GPU index", min_value=0, step=1, value=0,
-                                disabled=device!="cuda", key=key+":gpu")
     count = sum(len(heads_by_model.get(m, [])) for m in checkpoints)
     st.caption(f"{count} checkpoint/head combinations will be added on {device.upper()}.")
     if st.button("＋ Add model", type="primary", key=scope+":add"):

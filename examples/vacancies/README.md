@@ -205,4 +205,4 @@ end-to-end handoff is confirmed on the target machine, restore the production
 settings.
 
 
-For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Choose an official versioned model (automatic download) or a matching custom checkpoint and preserve consistent energy references.
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Choose a catalogued original model (automatic download), a prepared DPA4C deployment alias such as `dpa4c:compressed:cpu:DPA4C-Neo-OMat24` with `device = "cpu"`, or a matching custom checkpoint and preserve consistent energy references.

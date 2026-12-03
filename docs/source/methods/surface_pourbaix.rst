@@ -389,7 +389,12 @@ and accuracy for each slab and reference molecule.
 DPA4 and DPA4C
 ---------------
 
-The shared ASE calculator supports ``dpa4`` and ``dpa4c`` with an automatically downloaded official materials model or local energy
+The shared ASE calculator supports ``dpa4`` and ``dpa4c`` with a catalogued original model, a prepared DPA4C device-specific alias, or local energy
 checkpoint and optional custom head. See :doc:`../dpa_backends`. Validate the model
 for the relevant bulk references, surface configurations and molecular species
 before computing thermodynamic differences.
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.
