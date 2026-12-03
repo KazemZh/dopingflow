@@ -140,7 +140,7 @@ def normalize_backend_config(
             if not is_dpa_model_name(model, backend):
                 raise ValueError(f"[{section_name}].model belongs to a different DPA family.")
             if task:
-                raise ValueError(f"[{section_name}].task must be empty for official single-task DPA materials models.")
+                raise ValueError(f"[{section_name}].task must be empty for catalogued single-task DPA models.")
             return backend, model, ""
         if model in {"", "default"} or Path(model).suffix.lower() not in {".pt", ".pt2"}:
             raise ValueError(
@@ -383,7 +383,11 @@ def build_ase_calculator(
         from dopingflow.dpa_models import (
             prepare_dpa_checkpoint_for_inference,
             resolve_dpa_checkpoint,
+            deployment_spec,
         )
+        spec = deployment_spec(model)
+        if spec and spec[1] != device:
+            raise ValueError(f"DPA4C archive targets {spec[1]}, but calculator device is {device}. Select a matching export or original checkpoint.")
         checkpoint = resolve_dpa_checkpoint(model)
         if not checkpoint.is_file():
             raise FileNotFoundError(f"{backend} checkpoint not found: {checkpoint}")

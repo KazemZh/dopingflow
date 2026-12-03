@@ -423,24 +423,34 @@ def dpa_model_value(value):
 
 
 def dpa_model_input(column, backend, value, key_prefix):
-    from dopingflow.dpa_models import default_dpa_model, get_dpa_model_choices, is_dpa_model_name
+    from dopingflow.dpa_models import (default_dpa_model, get_dpa_model_choices, is_dpa_model_name,
+                                      available_dpa_deployments, deployment_spec)
     current = dpa_model_value(value)
     if is_dpa_model_name(current) and not is_dpa_model_name(current, backend):
         current = ""
-    choices = get_dpa_model_choices(backend)
+    originals = get_dpa_model_choices(backend)
+    choices = (*originals, *available_dpa_deployments(backend))
     if is_dpa_model_name(current, backend) and current not in choices:
         choices = (*choices, current)
     custom = "Custom checkpoint path…"
     options = [*choices, custom]
-    selected = current if current in choices else (custom if current or not choices else default_dpa_model(backend, choices))
+    selected = current if current in choices else (custom if current or not choices else default_dpa_model(backend, originals))
     if not choices:
         column.info("No automatic checkpoints currently listed. Use a custom local checkpoint or refresh the DPA Model Manager.")
     selected = column.selectbox(
         f"{backend.upper()} checkpoint", options, index=options.index(selected),
         key=f"{key_prefix}_{backend}_catalog",
-        help="Official versioned materials checkpoint. Downloaded and cached on first use. To prefetch all weights, use the DPA Model Manager page or python -m dopingflow.dpa_models --all.",
+        format_func=lambda name: (f"{deployment_spec(name)[2]} | {deployment_spec(name)[0]} | {deployment_spec(name)[1].upper()}" if deployment_spec(name) else name),
+        help="Original checkpoints download on first use. Local frozen/compressed DPA4C exports appear with their device label. Choose a matching calculator device; prepare exports in the DPA Model Manager.",
     )
     if selected != custom:
+        spec = deployment_spec(selected)
+        if spec:
+            column.caption(f"Prepared {spec[0]} archive for {spec[1].upper()}; select the same device below.")
+        elif backend == "dpa4c" and "OMol25" in selected:
+            column.caption("Molecular model: validate charge/spin inputs and training domain before use.")
+        elif backend == "dpa4c" and "NLH-SiC" in selected:
+            column.caption("Specialized SiC model; check species and training domain.")
         return selected
     return column.text_input(
         "Custom checkpoint (.pt / .pt2)", value=current if current not in choices else "",

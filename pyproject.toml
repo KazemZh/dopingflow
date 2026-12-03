@@ -51,8 +51,9 @@ grace = [
 ]
 
 # Both DPA descriptor families use the same optional DeePMD runtime.
-# Install the shared runtime and prefetch both materials checkpoint catalogs:
-#   pip install -e ".[dpa4]"
+# DPA4 uses the stable runtime; DPA4C paper presets and CPU compression need
+# a newer build. Install DPA4C with the documented development package index:
+#   pip install -e ".[dpa4c]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
 #   python -m dopingflow.dpa_models --all
 # pip extras install dependencies only; first-use downloads remain automatic.
 dpa4 = [
@@ -62,7 +63,7 @@ dpa4 = [
 ]
 
 dpa4c = [
-  "deepmd-kit[torch]>=3.2.0",
+  "deepmd-kit[torch]>=3.2.1.dev92",
   "huggingface_hub>=0.23",
   "ase>=3.22",
 ]

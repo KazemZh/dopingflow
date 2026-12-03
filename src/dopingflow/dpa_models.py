@@ -1,8 +1,4 @@
-"""Official versioned materials checkpoints, with a shared Hugging Face cache.
-
-Catalog discovery does not download weights or import torch. The explicit
-prefetch command prepares offline HPC jobs; ordinary runs download on demand.
-"""
+"""DPA model catalogs, local checkpoints and explicit device-specific exports."""
 from __future__ import annotations
 
 import argparse
@@ -12,6 +8,8 @@ import logging
 import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
@@ -21,16 +19,90 @@ REPOS = {
     "dpa4": "deepmodelingcommunity/DPA4-OMat24",
     "dpa4c": "deepmodelingcommunity/DPA4C-OMat",
 }
+# Exact filenames verified in the two published repositories. Do not mix the
+# September paper models with the August OMol25-100M release.
+DPA4C_PAPER_REPO = "OutisLi/DPA4C-Paper"
+DPA4C_OMOL_REPO = "deepmodelingcommunity/DPA4C-OMol"
+DPA4C_SIZES = ("Nano", "Mini", "Neo", "Air", "Plus")
+DPA4C_GROUPS = ("OMat24", "MatPES", "NLH-OMat24", "NLH-SiC", "OMol25",
+                "Les-OMol25", "Sog-OMol25")
+DPA4C_SOURCES = {
+    **{f"DPA4C-{size}-{group}": (DPA4C_PAPER_REPO, "Paper")
+       for size in DPA4C_SIZES for group in DPA4C_GROUPS},
+    **{f"DPA4C-{size}-OMol25-100M-v20260820": (DPA4C_OMOL_REPO, "OMol25")
+       for size in DPA4C_SIZES},
+}
+
+
+def dpa4c_home() -> Path:
+    return Path(os.environ.get("DOPINGFLOW_DPA4C_HOME",
+                               str(Path.home() / "ML_models" / "DPA4C"))).expanduser().absolute()
+
+
+def deployment_spec(model: str) -> tuple[str, str, str] | None:
+    match = re.fullmatch(r"dpa4c:(frozen|compressed):(cpu|cuda):(.+)", str(model))
+    if match and match[3] in DPA4C_SOURCES:
+        return match[1], match[2], match[3]
+    return None
+
+
+def deployment_alias(model: str, kind: str, device: str) -> str:
+    alias = f"dpa4c:{kind}:{device}:{model}"
+    if deployment_spec(alias) is None:
+        raise ValueError(f"Unknown DPA4C deployment: {alias}")
+    return alias
+
+
+def deployment_path(model: str) -> Path:
+    spec = deployment_spec(model)
+    if spec is None:
+        raise ValueError(f"Invalid DPA4C deployment alias: {model}")
+    kind, device, stem = spec
+    return dpa4c_home() / kind.capitalize() / ("CPU" if device == "cpu" else "GPU") / f"{stem}-{kind}.pt2"
+
+
+def _original_path(model: str) -> Path:
+    _, folder = DPA4C_SOURCES[model]
+    return dpa4c_home() / folder / (model + ".pt")
+
+
+def _download_dpa4c(model: str, *, config: bool = False) -> Path:
+    from huggingface_hub import hf_hub_download
+    repo, folder = DPA4C_SOURCES[model]
+    path = _original_path(model)
+    if not path.is_file() or path.stat().st_size == 0:
+        hf_hub_download(repo_id=repo, filename=path.name, local_dir=str(path.parent))
+    if config:
+        json_path = path.with_suffix(".json")
+        if not json_path.is_file() or json_path.stat().st_size == 0:
+            hf_hub_download(repo_id=repo, filename=json_path.name, local_dir=str(path.parent))
+    return path
+
+
+def available_dpa_deployments(backend: str) -> tuple[str, ...]:
+    """Only advertise exports actually present in the configured local directory."""
+    if backend != "dpa4c":
+        return ()
+    aliases = (deployment_alias(stem, kind, device)
+               for stem in sorted(DPA4C_SOURCES)
+               for device in ("cpu", "cuda") for kind in ("compressed", "frozen"))
+    return tuple(alias for alias in aliases
+                 if deployment_path(alias).is_file() and deployment_path(alias).stat().st_size > 0)
+
+
 _FALLBACK = {
     "dpa4": tuple(f"DPA4-{size}-OMat24-v20260805" for size in
                   ("Nano", "Mini", "Neo", "Air", "Plus")),
-    "dpa4c": (),  # No guessed filenames: discover actual published weights.
+    "dpa4c": tuple(sorted(DPA4C_SOURCES)),
 }
 
 
 def _checkpoint_location(model: str) -> tuple[str, str] | None:
     """Map old aliases and qualified repository filenames to an exact .pt file."""
     model = str(model)
+    spec = deployment_spec(model)
+    if spec:
+        return "dpa4c", spec[2] + ".pt"
     match = re.fullmatch(r"(DPA4C?)-[A-Za-z0-9][A-Za-z0-9._-]*", model)
     if match and not model.lower().endswith((".pt", ".pt2")):
         return match[1].lower(), model + ".pt"
@@ -61,6 +133,8 @@ def _catalog_path(backend: str) -> Path:
 
 
 def _remote_choices(backend: str) -> tuple[str, ...]:
+    if backend == "dpa4c":
+        return tuple(sorted(DPA4C_SOURCES))
     from huggingface_hub import HfApi
     info = HfApi().model_info(REPOS[backend], timeout=10)
     if info.siblings is None:
@@ -90,6 +164,8 @@ def _remote_choices(backend: str) -> tuple[str, ...]:
 @lru_cache(maxsize=2)
 def get_dpa_model_choices(backend: str) -> tuple[str, ...]:
     """Discover published versions; fall back to last catalog or known releases."""
+    if backend == "dpa4c":
+        return tuple(sorted(DPA4C_SOURCES))
     path = _catalog_path(backend)
     try:
         names = _remote_choices(backend)
@@ -110,6 +186,8 @@ def get_dpa_model_choices(backend: str) -> tuple[str, ...]:
 
 
 def default_dpa_model(backend: str, choices: tuple[str, ...]) -> str:
+    if backend == "dpa4c" and "DPA4C-Neo-OMat24" in choices:
+        return "DPA4C-Neo-OMat24"
     for size in ("Neo", "Mini", "Nano", "Air", "Plus"):
         matching = [n for n in choices if n.startswith(f"{backend.upper()}-{size}-")]
         if matching:
@@ -158,7 +236,14 @@ def prepare_dpa_checkpoint_for_inference(checkpoint: str | Path) -> Path:
 
 
 def resolve_dpa_checkpoint(model: str) -> Path:
-    """Return a local checkpoint path; download official aliases only."""
+    """Resolve named originals or explicit local deployment aliases; never silently fall back."""
+    if deployment_spec(model):
+        path = deployment_path(model)
+        if not path.is_file() or path.stat().st_size == 0:
+            raise FileNotFoundError(f"Prepared DPA4C archive not found: {path}. Run the DPA Model Manager or --prepare first.")
+        return path
+    if model in DPA4C_SOURCES:
+        return _download_dpa4c(model)
     if not is_dpa_model_name(model):
         return Path(model).expanduser()
     from huggingface_hub import hf_hub_download
@@ -207,7 +292,8 @@ def prefetch_dpa_models(backends=None, *, progress=None, on_skip=None) -> dict[s
             if progress is not None:
                 progress(model, completed, total)
             try:
-                result[model] = resolve_dpa_checkpoint(model)
+                result[model] = (_download_dpa4c(model, config=True)
+                                 if model in DPA4C_SOURCES else resolve_dpa_checkpoint(model))
             except Exception as exc:
                 failures[model] = str(exc)
             completed += 1
@@ -220,7 +306,10 @@ def prefetch_dpa_models(backends=None, *, progress=None, on_skip=None) -> dict[s
 
 
 def cached_dpa_checkpoint(model: str) -> Path | None:
-    """Check the Hugging Face cache without any network request."""
+    """Check local storage or the Hugging Face cache without a network request."""
+    if deployment_spec(model) or model in DPA4C_SOURCES:
+        path = deployment_path(model) if deployment_spec(model) else _original_path(model)
+        return path if path.is_file() and path.stat().st_size > 0 else None
     if not is_dpa_model_name(model):
         return None
     from huggingface_hub import try_to_load_from_cache
@@ -231,12 +320,93 @@ def cached_dpa_checkpoint(model: str) -> Path | None:
     return None
 
 
+def prepare_dpa4c_models(*, device: str = "cpu", kind: str = "compressed",
+                        models=None, gpu_id: int = 0, threads: int = 4,
+                        progress=None, force: bool = False) -> dict[str, Path]:
+    """Export in isolated processes, using the active environment's DeePMD.
+
+    Existing nonempty exports are reused unless force=True. Failed conversions
+    leave existing archives untouched and retain their logs. Never label an
+    uncompressed fallback as compressed.
+    """
+    if device not in ("cpu", "cuda") or kind not in ("frozen", "compressed"):
+        raise ValueError("Choose cpu/cuda and frozen/compressed.")
+    if threads < 1 or gpu_id < 0:
+        raise ValueError("threads must be positive and gpu_id nonnegative.")
+    names = tuple(dict.fromkeys(DPA4C_SOURCES if models is None else models))
+    if any(name not in DPA4C_SOURCES for name in names):
+        raise ValueError("Preparation requires a named DPA4C original from the catalog.")
+    env = os.environ.copy()
+    env.update(DEVICE=device, CUDA_VISIBLE_DEVICES="" if device == "cpu" else str(gpu_id),
+               DP_CUDA_INFER="0" if device == "cpu" else "2", DP_TF32_INFER="0",
+               DP_AMP_INFER="0", OMP_NUM_THREADS=str(threads),
+               DP_INTRA_OP_PARALLELISM_THREADS=str(threads), DP_INTER_OP_PARALLELISM_THREADS="1")
+    help_result = subprocess.run([sys.executable, "-m", "deepmd", "--pt-expt", "freeze", "--help"],
+                                 env=env, capture_output=True, text=True, check=True)
+    if kind == "compressed" and "--compress" not in help_result.stdout:
+        raise RuntimeError("This DeePMD build lacks freeze --compress. Install a compatible development build (tested export: 3.2.1.dev92+ge5a334047).")
+    result, failures = {}, {}
+    log_dir = dpa4c_home() / "Logs" / ("CPU" if device == "cpu" else "GPU")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    for i, name in enumerate(names):
+        alias = deployment_alias(name, kind, device)
+        target = deployment_path(alias)
+        if progress:
+            progress(alias, i, len(names))
+        try:
+            if force or not target.is_file() or target.stat().st_size == 0:
+                checkpoint = prepare_dpa_checkpoint_for_inference(resolve_dpa_checkpoint(name))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                logfile = log_dir / f"{name}-{kind}.log"
+                with tempfile.TemporaryDirectory(prefix=".export-", dir=target.parent) as tmp:
+                    staged = Path(tmp) / target.name
+                    cmd = [sys.executable, "-m", "deepmd", "--pt-expt", "freeze",
+                           "-c", str(checkpoint), "-o", str(staged.with_suffix("")),
+                           "--lower-kind", "graph"]
+                    if kind == "compressed":
+                        cmd.append("--compress")
+                    with logfile.open("w") as stream:
+                        subprocess.run(cmd, env=env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+                    if not staged.is_file() or staged.stat().st_size == 0:
+                        raise RuntimeError("Exporter did not create a nonempty .pt2 archive.")
+                    os.replace(staged, target)
+            result[alias] = target
+        except Exception as exc:
+            failures[alias] = f"{exc}; log directory: {log_dir}"
+        if progress:
+            progress(alias, i + 1, len(names))
+    if failures:
+        raise PrefetchError(failures, result)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--all", action="store_true", help="Download every published materials checkpoint for both families.")
+    parser.add_argument("--all", action="store_true", help="Download DPA4 and all 40 catalogued DPA4C originals.")
     parser.add_argument("--backend", choices=tuple(REPOS), help="Download every published checkpoint for one family.")
     parser.add_argument("--list", action="store_true", help="List models without downloading weights.")
+    parser.add_argument("--prepare", choices=("cpu", "cuda"), help="Freeze/compress DPA4C originals for the target device.")
+    parser.add_argument("--format", choices=("frozen", "compressed"), default="compressed")
+    parser.add_argument("--model", action="append", help="Prepare only this named DPA4C original (repeatable).")
+    parser.add_argument("--gpu-id", type=int, default=0)
+    parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--force", action="store_true", help="Regenerate existing exports.")
     args = parser.parse_args()
+    if args.prepare:
+        if args.backend == "dpa4" or args.all or args.list:
+            parser.error("--prepare is a DPA4C-only operation; do not combine with --all or --list.")
+        try:
+            prepared = prepare_dpa4c_models(device=args.prepare, kind=args.format, models=args.model,
+                gpu_id=args.gpu_id, threads=args.threads, force=args.force,
+                progress=lambda name, done, total: print(f"[{done}/{total}] {name}", flush=True))
+        except (PrefetchError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+            parser.exit(1, f"Preparation incomplete: {exc}\n")
+        for name, path in prepared.items():
+            print(f"{name}: {path}")
+        print(f"Done: {len(prepared)} prepared archives (inference validation still required).")
+        return
+    if args.model or args.force:
+        parser.error("--model and --force require --prepare.")
     if not (args.all or args.backend or args.list):
         parser.error("Choose --all, --backend or --list.")
     if args.all and args.backend:
@@ -263,7 +433,7 @@ def main() -> None:
     for model, path in downloaded.items():
         print(f"{model}: {path}", flush=True)
     if downloaded:
-        print(f"Done: {len(downloaded)} available checkpoints ready to use.", flush=True)
+        print(f"Done: {len(downloaded)} available checkpoints downloaded; validate inference before production.", flush=True)
     else:
         print("No automatic checkpoints available for the requested family.", flush=True)
 
