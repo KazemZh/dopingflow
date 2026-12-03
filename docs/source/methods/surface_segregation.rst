@@ -143,7 +143,7 @@ backend changes, so values from one backend are not carried into another one:
 - ``m3gnet``: uses ``model = "default"`` and no task/head;
 - ``grace``: shows a GRACE-model dropdown and disables task/head;
 - ``uma``: shows a UMA-model dropdown plus a UMA task dropdown;
-- ``dpa4`` / ``dpa4c``: official checkpoint dropdown with automatic head or custom local checkpoint
+- ``dpa4`` / ``dpa4c``: original/available DPA4C deployment dropdown with automatic head or custom local checkpoint
   (see :doc:`../dpa_backends`);
 - ``mace``: shows the available MACE model catalogue (plus a custom-checkpoint
   option). A head field is shown only for multi-head/custom checkpoints; for
@@ -267,3 +267,8 @@ For publication-quality finite-temperature conclusions, independent chains and
 temperature/trajectory-length convergence should be tested. The current
 single-chain statistics are intended as the first production implementation,
 not a substitute for convergence analysis.
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.

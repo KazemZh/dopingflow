@@ -315,3 +315,8 @@ Notes and Limitations
 - Energies are total energies predicted by the selected ML backend.
 - Convergence depends on both the chosen ``fmax`` threshold and ``max_steps``.
 - Parallel performance depends on backend, hardware, and thread configuration.
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.
