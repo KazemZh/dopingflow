@@ -67,15 +67,19 @@ def _original_path(model: str) -> Path:
 
 
 def _download_dpa4c(model: str, *, config: bool = False) -> Path:
-    from huggingface_hub import hf_hub_download
-    repo, folder = DPA4C_SOURCES[model]
+    repo, _ = DPA4C_SOURCES[model]
     path = _original_path(model)
+    if path.is_file() and path.stat().st_size > 0 and not config:
+        return path
+    from huggingface_hub import hf_hub_download
     if not path.is_file() or path.stat().st_size == 0:
         hf_hub_download(repo_id=repo, filename=path.name, local_dir=str(path.parent))
     if config:
         json_path = path.with_suffix(".json")
         if not json_path.is_file() or json_path.stat().st_size == 0:
             hf_hub_download(repo_id=repo, filename=json_path.name, local_dir=str(path.parent))
+    if not path.is_file() or path.stat().st_size == 0:
+        raise FileNotFoundError(f"Download did not produce a nonempty checkpoint: {path}")
     return path
 
 
@@ -143,14 +147,6 @@ def _remote_choices(backend: str) -> tuple[str, ...]:
     names = {_model_identifier(backend, filename) for filename in files
              if filename.endswith(".pt")}
     names = {name for name in names if is_dpa_model_name(name, backend)}
-    # A successfully queried, documentation-only DPA4C repository is an
-    # expected upstream publication state, not a download failure. Do not
-    # suppress errors for missing listings, network failures or unknown files.
-    if not names and backend == "dpa4c" and files and all(
-        filename in {".gitattributes", "README.md", "LICENSE", "LICENSE.md"}
-        for filename in files
-    ):
-        return ()
     if not names:
         listing = ", ".join(files[:30]) or "(empty repository listing)"
         raise RuntimeError(
@@ -267,7 +263,7 @@ class PrefetchError(RuntimeError):
 
 
 def prefetch_dpa_models(backends=None, *, progress=None, on_skip=None) -> dict[str, Path]:
-    """Download available families; optionally report documentation-only catalogs."""
+    """Download each family independently; report partial failures without discarding files."""
     families = tuple(REPOS if backends is None else backends)
     catalog = {}
     failures = {}
@@ -383,7 +379,7 @@ def prepare_dpa4c_models(*, device: str = "cpu", kind: str = "compressed",
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--all", action="store_true", help="Download DPA4 and all 40 catalogued DPA4C originals.")
-    parser.add_argument("--backend", choices=tuple(REPOS), help="Download every published checkpoint for one family.")
+    parser.add_argument("--backend", choices=tuple(REPOS), help="Download the catalogued checkpoints for one family.")
     parser.add_argument("--list", action="store_true", help="List models without downloading weights.")
     parser.add_argument("--prepare", choices=("cpu", "cuda"), help="Freeze/compress DPA4C originals for the target device.")
     parser.add_argument("--format", choices=("frozen", "compressed"), default="compressed")

@@ -1229,7 +1229,7 @@ with st.expander("Configuration & run controls", expanded=True):
     st.caption(
         {
             "dpa4": "DPA4: official pretrained checkpoint (automatic download) or custom checkpoint.",
-            "dpa4c": "DPA4C: official pretrained checkpoint (automatic download) or custom checkpoint.",
+            "dpa4c": "DPA4C: original catalog checkpoint, local CPU/CUDA frozen/compressed export, or custom checkpoint.",
             "m3gnet": "M3GNet: fixed default pretrained model; no task/head.",
             "grace": "GRACE: choose only from GRACE checkpoints; no separate task/head.",
             "uma": "UMA: choose a UMA foundation model and its task.",

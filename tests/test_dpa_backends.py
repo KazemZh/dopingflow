@@ -153,7 +153,7 @@ def test_official_model_alias(monkeypatch, tmp_path):
 
 def test_catalog_discovers_published_variants(monkeypatch, tmp_path):
     from dopingflow import dpa_models
-    model = "DPA4C-Neo-OMat24-v20260819"
+    model = "DPA4-Neo-OMat24-v20260805"
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=lambda: SimpleNamespace(
         model_info=lambda *args, **kwargs: SimpleNamespace(siblings=[
@@ -165,8 +165,8 @@ def test_catalog_discovers_published_variants(monkeypatch, tmp_path):
     )))
     dpa_models.get_dpa_model_choices.cache_clear()
     try:
-        assert dpa_models.get_dpa_model_choices("dpa4c") == (model, "hf:dpa4c/release/model.pt")
-        assert dpa_models.default_dpa_model("dpa4c", (model,)) == model
+        assert dpa_models.get_dpa_model_choices("dpa4") == (model, "hf:dpa4/release/model.pt")
+        assert dpa_models.default_dpa_model("dpa4", (model,)) == model
     finally:
         dpa_models.get_dpa_model_choices.cache_clear()
 
@@ -182,12 +182,12 @@ def test_full_install_command(monkeypatch):
     monkeypatch.setattr(module.subprocess, "run", lambda args, **kw: calls.append((args, kw)))
     module.main([])
     assert calls == [
-        ([sys.executable, "-m", "pip", "install", "-e", ".[dpa4,gui]"], {"cwd": root, "check": True}),
+        ([sys.executable, "-m", "pip", "install", "-e", ".[dpa4c,gui]", "--pre", "--extra-index-url", "https://deepmodeling.github.io/deepmd-kit/simple"], {"cwd": root, "check": True}),
         ([sys.executable, "-m", "dopingflow.dpa_models", "--all"], {"cwd": root, "check": True}),
     ]
     calls.clear()
     module.main(["--no-gui", "--no-download"])
-    assert calls == [([sys.executable, "-m", "pip", "install", "-e", ".[dpa4]"], {"cwd": root, "check": True})]
+    assert calls == [([sys.executable, "-m", "pip", "install", "-e", ".[dpa4c]", "--pre", "--extra-index-url", "https://deepmodeling.github.io/deepmd-kit/simple"], {"cwd": root, "check": True})]
 
 
 def test_prefetch_both_families(monkeypatch, tmp_path):
@@ -236,37 +236,136 @@ def test_prefetch_continues_if_one_catalog_unavailable(monkeypatch, tmp_path):
     assert "dpa4c" in err.value.failures
 
 
-def test_documentation_only_dpa4c_is_not_an_error(monkeypatch, tmp_path, capsys):
-    from dopingflow import dpa_models
-    model = "DPA4-Neo-OMat24-v20260805"
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    def info(repo, **kwargs):
-        files = [".gitattributes", "README.md"]
-        if repo == dpa_models.REPOS["dpa4"]:
-            files.append(model + ".pt")
-        return SimpleNamespace(siblings=[SimpleNamespace(rfilename=f) for f in files])
-    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
-        HfApi=lambda: SimpleNamespace(model_info=info)))
-    monkeypatch.setattr(dpa_models, "resolve_dpa_checkpoint", lambda name: tmp_path / (name + ".pt"))
-    dpa_models.get_dpa_model_choices.cache_clear()
+def test_complete_dpa4c_catalog_is_available_offline(monkeypatch, tmp_path):
+    from dopingflow import dpa_models as d
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    def no_network(*args, **kwargs):
+        raise AssertionError("DPA4C catalog should not query the old documentation repository")
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(HfApi=no_network))
+    d.get_dpa_model_choices.cache_clear()
     try:
-        assert dpa_models._remote_choices("dpa4c") == ()
-        assert dpa_models.get_dpa_model_choices("dpa4c") == ()
-        skipped = []
-        result = dpa_models.prefetch_dpa_models(on_skip=skipped.append)
-        assert skipped == ["dpa4c"]
-        assert set(result) == {model}
-        monkeypatch.setattr(sys, "argv", ["dpa_models", "--all"])
-        dpa_models.main()
-        output = capsys.readouterr()
-        assert "DPA4C: automatic checkpoints not yet available" in output.out
-        assert "Done: 1 available checkpoints ready to use." in output.out
-        assert not output.err
-        monkeypatch.setattr(sys, "argv", ["dpa_models", "--backend", "dpa4c"])
-        dpa_models.main()
-        assert "No automatic checkpoints available" in capsys.readouterr().out
+        names = d.get_dpa_model_choices("dpa4c")
+        assert len(names) == 40
+        assert len(set(names)) == 40
+        assert d.default_dpa_model("dpa4c", names) == "DPA4C-Neo-OMat24"
+        assert sum(d.DPA4C_SOURCES[n][0] == d.DPA4C_PAPER_REPO for n in names) == 35
+        assert sum(d.DPA4C_SOURCES[n][0] == d.DPA4C_OMOL_REPO for n in names) == 5
+        for group in d.DPA4C_GROUPS:
+            assert all(f"DPA4C-{size}-{group}" in names for size in d.DPA4C_SIZES)
     finally:
-        dpa_models.get_dpa_model_choices.cache_clear()
+        d.get_dpa_model_choices.cache_clear()
+
+
+def test_dpa4c_downloads_and_reuses_local_weights(monkeypatch, tmp_path):
+    from pathlib import Path
+    from dopingflow import dpa_models as d
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    calls = []
+    def download(**kw):
+        calls.append(kw)
+        path = Path(kw["local_dir"]) / kw["filename"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"test")
+        return str(path)
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(hf_hub_download=download))
+    paper = "DPA4C-Neo-OMat24"
+    omol = "DPA4C-Neo-OMol25-100M-v20260820"
+    assert d.resolve_dpa_checkpoint(paper) == tmp_path / "Paper" / (paper + ".pt")
+    assert d.resolve_dpa_checkpoint(paper) == d.cached_dpa_checkpoint(paper)
+    assert len(calls) == 1
+    assert calls[0]["repo_id"] == d.DPA4C_PAPER_REPO
+    assert d.resolve_dpa_checkpoint(omol) == tmp_path / "OMol25" / (omol + ".pt")
+    assert calls[-1]["repo_id"] == d.DPA4C_OMOL_REPO
+    d._download_dpa4c(paper, config=True)
+    assert calls[-1]["filename"] == paper + ".json"
+    assert len(calls) == 3
+
+
+def test_prepared_alias_uses_existing_export_without_download(monkeypatch, tmp_path):
+    from dopingflow import dpa_models as d
+    from gui.gui_config import dpa_model_value
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    model = "DPA4C-Neo-OMat24"
+    alias = d.deployment_alias(model, "compressed", "cpu")
+    assert alias == "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+    assert dpa_model_value(alias) == alias
+    assert d.is_dpa_model_name(alias, "dpa4c")
+    assert not d.is_dpa_model_name(alias, "dpa4")
+    assert not d.is_dpa_model_name("dpa4c:compressed:cpu:../bad")
+    assert normalize_backend_config(backend="dpa4c", model=alias, task="", section_name="scan") == ("dpa4c", alias, "")
+    with pytest.raises(FileNotFoundError, match="Prepared DPA4C archive not found"):
+        d.resolve_dpa_checkpoint(alias)
+    target = tmp_path / "Compressed" / "CPU" / (model + "-compressed.pt2")
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"archive")
+    assert d.resolve_dpa_checkpoint(alias) == target
+    assert d.cached_dpa_checkpoint(alias) == target
+    assert d.available_dpa_deployments("dpa4c") == (alias,)
+    assert d.available_dpa_deployments("dpa4") == ()
+    with pytest.raises(ValueError, match="archive targets cpu"):
+        build_ase_calculator(backend="dpa4c", model=alias, task="", device="cuda")
+
+
+def test_prepare_exports_atomic_resume_and_failure(monkeypatch, tmp_path):
+    from pathlib import Path
+    import subprocess
+    from dopingflow import dpa_models as d
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    names = ["DPA4C-Neo-OMat24", "DPA4C-Mini-OMat24"]
+    for name in names:
+        path = d._original_path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"original")
+    # Local originals should be usable without Hugging Face network access.
+    monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
+        hf_hub_download=lambda **kw: pytest.fail("unexpected download")))
+    calls = []
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        if "--help" in cmd:
+            return SimpleNamespace(stdout="--compress")
+        assert cmd[:5] == [sys.executable, "-m", "deepmd", "--pt-expt", "freeze"]
+        assert "--compress" in cmd
+        assert kwargs["env"]["DEVICE"] == "cpu"
+        assert kwargs["env"]["CUDA_VISIBLE_DEVICES"] == ""
+        assert kwargs["env"]["DP_TF32_INFER"] == "0"
+        assert kwargs["env"]["OMP_NUM_THREADS"] == "3"
+        output = Path(cmd[cmd.index("-o") + 1] + ".pt2")
+        output.write_bytes(b"export")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(d.subprocess, "run", run)
+    result = d.prepare_dpa4c_models(models=names, threads=3)
+    assert len(result) == 2
+    assert all(path.read_bytes() == b"export" for path in result.values())
+    assert len(calls) == 3
+    d.prepare_dpa4c_models(models=names, threads=3)
+    assert len(calls) == 4  # help only; no repeat export
+    def fail_one(cmd, **kwargs):
+        if "--help" in cmd:
+            return SimpleNamespace(stdout="--compress")
+        output = Path(cmd[cmd.index("-o") + 1] + ".pt2")
+        output.write_bytes(b"partial")
+        if "Neo" in output.name:
+            raise subprocess.CalledProcessError(1, cmd)
+        output.write_bytes(b"new")
+        return SimpleNamespace(returncode=0)
+    monkeypatch.setattr(d.subprocess, "run", fail_one)
+    with pytest.raises(d.PrefetchError) as err:
+        d.prepare_dpa4c_models(models=names, force=True)
+    neo = d.deployment_alias(names[0], "compressed", "cpu")
+    mini = d.deployment_alias(names[1], "compressed", "cpu")
+    assert neo in err.value.failures
+    assert d.resolve_dpa_checkpoint(neo).read_bytes() == b"export"
+    assert err.value.downloaded[mini].read_bytes() == b"new"
+    assert all(d._original_path(name).read_bytes() == b"original" for name in names)
+
+
+def test_prepare_requires_newer_deepmd_for_compression(monkeypatch, tmp_path):
+    from dopingflow import dpa_models as d
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    monkeypatch.setattr(d.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="old freeze help"))
+    with pytest.raises(RuntimeError, match="lacks freeze --compress"):
+        d.prepare_dpa4c_models(models=["DPA4C-Neo-OMat24"])
 
 
 @pytest.mark.parametrize("files", [None, [], ["unexpected.pt2"]])
@@ -276,7 +375,7 @@ def test_unexpected_catalog_state_still_raises(monkeypatch, files):
     monkeypatch.setitem(sys.modules, "huggingface_hub", SimpleNamespace(
         HfApi=lambda: SimpleNamespace(model_info=lambda *a, **k: SimpleNamespace(siblings=siblings))))
     with pytest.raises(RuntimeError):
-        dpa_models._remote_choices("dpa4c")
+        dpa_models._remote_choices("dpa4")
 
 
 @pytest.mark.parametrize("suffix", [".pt", ".pt2"])
