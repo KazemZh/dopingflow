@@ -11,7 +11,7 @@ Copy benchmark.toml to your project, adjust environment names and paths, supply 
     dopingflow mlip-benchmark -c benchmark.toml --probe
     dopingflow mlip-benchmark -c benchmark.toml
 
-Alternatively launch the usual Streamlit GUI and open MLIP Benchmarking. The page saves a separate TOML. Select CPU/GPU per model, add checkpoints and tasks, test environments and run. Conda is launched via conda run; a standard venv can use manager="venv" and python="/path/to/venv/bin/python". manager="current" uses the controller Python. CLI also accepts Conda prefix and conda_executable.
+Alternatively launch the usual Streamlit GUI and open MLIP Benchmarking (the first workflow page, above Phase Diagram). The page saves a separate TOML. Select CPU/GPU per model, add checkpoints and tasks, test environments and run. Conda is launched via conda run; a standard venv can use manager="venv" and python="/path/to/venv/bin/python". manager="current" uses the controller Python. CLI also accepts Conda prefix and conda_executable.
 
 DFT import reads existing ASE-readable results (including labeled EXTXYZ, OUTCAR and vasprun.xml). Use dft.reference_file to match labels from a separate file/directory, using geometry, atom order, cell, PBC and initial magnetic moments/charges. Without reference_file inline labels are assumed to be DFT. Hybrid fills missing labels with GPAW PW; run ignores imported labels. Set XC, cutoff, k-points, smearing, spin and initial magnetic moments appropriately; validate convergence externally. GPAW execution currently requires fully periodic cells and uses one serial Python worker (not an MPI launcher). VASP/QE can be converted to labeled EXTXYZ. Do not mix DFT methods or energy conventions. Imported timing is not inferred.
 

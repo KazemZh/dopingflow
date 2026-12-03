@@ -200,7 +200,7 @@ def test_gui_single_model_picker_add_remove_and_save(tmp_path, monkeypatch):
     from pathlib import Path
     from streamlit.testing.v1 import AppTest
     import toml
-    page = Path(__file__).resolve().parents[1] / "gui/pages/12_MLIP_Benchmarking.py"
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
     monkeypatch.chdir(tmp_path)
     app = AppTest.from_file(str(page), default_timeout=20).run()
     assert not app.exception
