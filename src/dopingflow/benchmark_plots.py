@@ -25,7 +25,10 @@ def figures(output):
                           ("force_rmse", "Force RMSE (eV/Å)"),
                           ("stress_rmse", "Stress RMSE (GPa)"),
                           ("median_seconds", "Median ML evaluation time (s; successful structures)"),
-                          ("median_dft_speedup", "Median speedup vs CPU DFT cold SCF")):
+                          ("median_dft_speedup", "Median speedup vs CPU DFT cold SCF"),
+                          ("peak_ram_mib", "Peak worker RAM (MiB; lifetime RSS)"),
+                          ("peak_gpu_mib", "Peak sampled process VRAM (MiB)"),
+                          ("peak_torch_reserved_mib", "Peak PyTorch reserved VRAM (MiB)")):
         if metric not in s:
             continue
         data = s.dropna(subset=[metric])
@@ -63,6 +66,12 @@ def figures(output):
         result["scaling"] = px.line(scale.sort_values("atoms"), x="atoms", y="seconds", color="name",
                                      facet_col="device", markers=True, log_x=True, log_y=True,
                                      title="Supercell scaling (seconds)")
+    if not scale.empty:
+        for metric, title in (("peak_ram_mib", "RAM high-water mark through each scaling evaluation (MiB)"),
+                              ("peak_gpu_mib", "Sampled VRAM high-water mark through each scaling evaluation (MiB)")):
+            if metric in scale and scale[metric].notna().any():
+                result["scaling_" + metric] = px.line(scale.dropna(subset=[metric]).sort_values("atoms"),
+                    x="atoms", y=metric, color="name", facet_col="device", markers=True, log_x=True, title=title)
     if "dft_seconds" in d:
         baseline = d.dropna(subset=["dft_seconds"]).drop_duplicates("structure")
         if not baseline.empty:

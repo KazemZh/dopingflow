@@ -183,13 +183,18 @@ def launch(job, env, root, output, dataset, probe=False):
         (folder / "results.json").unlink(missing_ok=True)
     log = folder / ("probe.log" if probe else "worker.log")
     try:
-        code = run_worker(env, root, "dopingflow.benchmark_worker",
+        module = "dopingflow.benchmark_worker" if job["backend"] == "gpaw" else "dopingflow.benchmark_memory_worker"
+        memory_file = target / "memory.json"
+        memory_file.unlink(missing_ok=True)
+        code = run_worker(env, root, module,
                           [str(request), str(target)] + (["--probe"] if probe else []),
                           log, threads=job["threads"], device=job["device"], gpu_id=job["gpu_id"])
         result = json.loads((folder / "results.json").read_text()) if not probe and (folder / "results.json").exists() else {}
         expected = 0 if probe else len(dataset)
         succeeded = sum(v.get("status") == "ok" for v in result.values())
+        memory = json.loads(memory_file.read_text()) if memory_file.is_file() else {}
         return result, dict(name=job["name"], device=job["device"], returncode=code, log=str(log),
+                            **memory,
                             expected=expected, succeeded=succeeded, incomplete=succeeded < expected,
                             metadata=str(target / "metadata.json"))
     except Exception as exc:
@@ -226,6 +231,14 @@ def _mae(values):
     return sum(abs(x) for x in values) / len(values) if values else None
 
 
+MEMORY_METRICS = ("peak_ram_mib", "peak_gpu_mib", "peak_torch_reserved_mib")
+
+
+def _memory_max(records, metric):
+    values = [r[metric] for r in records if r.get(metric) is not None]
+    return max(values) if values else None
+
+
 def analyze(dataset, refs, predictions):
     import numpy as np
     groups = defaultdict(list)
@@ -247,10 +260,12 @@ def analyze(dataset, refs, predictions):
             if p.get("status") != "ok":
                 if not r["scaling"]:
                     details.append(dict(name=job["name"], device=job["device"], structure=sid,
-                                        category=r["category"], atoms=n, status=p.get("error", "missing")))
+                                        category=r["category"], atoms=n, status=p.get("error", "missing"),
+                                        **{k: p.get(k) for k in MEMORY_METRICS}))
                 continue
             base = dict(name=job["name"], device=job["device"], structure=sid, category=r["category"],
-                        atoms=n, seconds=p["seconds"], atoms_per_second=n/p["seconds"] if p["seconds"] else None)
+                        atoms=n, seconds=p["seconds"], atoms_per_second=n/p["seconds"] if p["seconds"] else None,
+                        **{k: p.get(k) for k in MEMORY_METRICS})
             if r["scaling"]:
                 scaling.append(base)
                 continue
@@ -292,7 +307,8 @@ def analyze(dataset, refs, predictions):
                             relative_count=len(relative), force_mae=_mae(forces), force_rmse=_rmse(forces),
                             stress_rmse=_rmse(stresses), stress_components=len(stresses),
                             median_seconds=statistics.median(times) if times else None,
-                            median_dft_speedup=statistics.median(speedups) if speedups else None))
+                            median_dft_speedup=statistics.median(speedups) if speedups else None,
+                            **{k: _memory_max([*pred.values(), job.get("_worker_memory", {})], k) for k in MEMORY_METRICS}))
     return details, summary, scaling, force_parity
 
 
@@ -343,15 +359,15 @@ def run_benchmark(config_path, *, probe=False):
     atomic_json(output / "dft_reference.json", refs)
     for j, e in selected:
         values, status = launch(j, e, root, output, dataset)
-        predictions.append((j, values))
+        predictions.append((dict(j, _worker_memory={k: status.get(k) for k in MEMORY_METRICS}), values))
         statuses.append(status)
     details, summary, scaling, forces = analyze(dataset, refs, predictions)
     atomic_json(output / "status.json", statuses)
     atomic_json(output / "summary.json", summary)
     atomic_json(output / "pareto.json", pareto(summary))
     _write_csv(output / "summary.csv", summary, list(summary[0]) if summary else [])
-    _write_csv(output / "structures.csv", details, ["name","device","structure","category","atoms","status","seconds","atoms_per_second","raw_error","force_rmse","ml_energy","dft_energy","dft_relative","ml_relative","relative_error","stress_rmse","dft_seconds"])
-    _write_csv(output / "scaling.csv", scaling, ["name","device","structure","category","atoms","seconds","atoms_per_second"])
+    _write_csv(output / "structures.csv", details, ["name","device","structure","category","atoms","status","seconds","atoms_per_second","raw_error","force_rmse","ml_energy","dft_energy","dft_relative","ml_relative","relative_error","stress_rmse","dft_seconds",*MEMORY_METRICS])
+    _write_csv(output / "scaling.csv", scaling, ["name","device","structure","category","atoms","seconds","atoms_per_second",*MEMORY_METRICS])
     _write_csv(output / "force_parity.csv", forces, ["name","device","structure","component","dft","ml"])
     from dopingflow.benchmark_plots import export_plots
     export_plots(output)

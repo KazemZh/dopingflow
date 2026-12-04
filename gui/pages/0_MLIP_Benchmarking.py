@@ -310,7 +310,14 @@ from datetime import datetime
 summary_time = datetime.fromtimestamp((output/"summary.json").stat().st_mtime).astimezone()
 st.caption(f"Benchmark summary generated: {summary_time:%Y-%m-%d %H:%M:%S %Z}. Environment tests do not update this summary.")
 st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
-st.dataframe(rows, use_container_width=True)
+st.dataframe(rows, use_container_width=True, column_config={
+    "peak_ram_mib": st.column_config.NumberColumn("Peak RAM (MiB)", format="%.1f"),
+    "peak_gpu_mib": st.column_config.NumberColumn("Peak VRAM sampled (MiB)", format="%.1f"),
+    "peak_torch_reserved_mib": st.column_config.NumberColumn("Peak PyTorch reserved VRAM (MiB)", format="%.1f"),
+})
+st.caption("Peak RAM is the worker process's lifetime maximum resident memory (including initialization, warm-up, repeats and scaling). GPU process VRAM is sampled; short peaks can be missed. PyTorch reserved VRAM is an allocator high-water mark, not total VRAM. Missing readings are unavailable, not zero. Reused evaluations retain their recorded peaks.")
+if not any(r.get("peak_ram_mib") is not None or r.get("peak_gpu_mib") is not None for r in rows):
+    st.info("No memory measurements in these results. Run the benchmark with the updated workflow.")
 refs_file = output/"dft_reference.json"
 if refs_file.exists():
     refs = json.loads(refs_file.read_text())
