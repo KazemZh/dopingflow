@@ -24,6 +24,7 @@ from dopingflow.surface_pourbaix_thermo import (
     build_surface_pourbaix_grid,
     summarize_stable_domains,
 )
+from dopingflow.gpaw_xc import xc_input
 from gui_config import (
     BACKEND_CHOICES,
     dpa_inputs,
@@ -1302,6 +1303,7 @@ with st.expander("Configuration & run controls", expanded=True):
             "Refine competitive surface states with GPAW",
             value=bool(saved_dft.get("enabled", False)),
         )
+        dft_xc = xc_input(st, saved_dft.get("xc", "PBE"), key="surface_pourbaix_dft_xc")
         d1, d2, d3, d4 = st.columns(4)
         dft_execute = d1.checkbox(
             "Execute missing GPAW calculations", value=bool(saved_dft.get("execute", False))
@@ -1384,7 +1386,7 @@ with st.expander("Configuration & run controls", expanded=True):
         kpts = [3, 3, 1]
     section["dft"] = {
         **saved_dft, "enabled": dft_enabled, "execute": dft_execute,
-        "ecut_eV": float(dft_ecut), "kpts": kpts,
+        "xc": dft_xc, "ecut_eV": float(dft_ecut), "kpts": kpts,
         "candidate_window_eV": float(dft_window),
         "max_states_per_surface": int(dft_cap),
     }

@@ -8,6 +8,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 import toml
+from dopingflow.gpaw_xc import xc_input
 
 
 STRATEGY_METHODS = {
@@ -363,11 +364,8 @@ if "dft-auto" in methods:
 
         st.markdown("**Core GPAW settings**")
         g1, g2, g3 = st.columns(3)
-        auto["xc"] = g1.text_input(
-            "XC functional",
-            value=str(auto.get("xc", inherited.get("xc", "PBE"))),
-            key="oxidation_dft_auto_xc",
-        )
+        auto["xc"] = xc_input(g1, auto.get("xc", inherited.get("xc", "PBE")),
+                              key="oxidation_dft_auto_xc")
         auto["ecut_eV"] = float(
             g2.number_input(
                 "Plane-wave cutoff (eV)",
@@ -649,7 +647,7 @@ if "dft-electronic" in methods:
             "GPAW log file", value=str(dft.get("txt_file", "gpaw.txt"))
         )
         g1, g2, g3 = st.columns(3)
-        dft["xc"] = g1.text_input("XC functional", value=str(dft.get("xc", "PBE")))
+        dft["xc"] = xc_input(g1, dft.get("xc", "PBE"), key="oxidation_dft_electronic_xc")
         dft["mode"] = "pw"
         dft["ecut_eV"] = float(
             g2.number_input(

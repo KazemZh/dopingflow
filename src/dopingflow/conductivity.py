@@ -276,7 +276,10 @@ def _sampled_band_gap_eV(data, tolerance_eV=1.0e-5):
 
 def _band_gap_metadata(data, section):
     gap = _sampled_band_gap_eV(data)
-    xc = str((section.get("dft", {}) or {}).get("xc", "PBE"))
+    from dopingflow.gpaw_xc import gpaw_xc_argument
+    xc = gpaw_xc_argument((section.get("dft", {}) or {}).get("xc", "PBE"))
+    if isinstance(xc, dict):
+        xc = xc["name"]
     return {
         "band_gap_eV": gap,
         "band_gap_source": "GPAW transport k-mesh",

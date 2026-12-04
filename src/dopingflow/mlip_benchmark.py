@@ -203,7 +203,11 @@ def launch(job, env, root, output, dataset, probe=False):
 
 
 def dft_job(config):
-    dft = config.get("dft", {})
+    from dopingflow.gpaw_xc import gpaw_xc_argument
+    dft = dict(config.get("dft", {}))
+    # Preserve the old job identity when XC is absent or already PBE.
+    if "xc" in dft:
+        dft["xc"] = gpaw_xc_argument(dft["xc"])
     env = dft.get("environment", "dft")
     if env not in config.get("environments", {}):
         raise ValueError(f"Missing DFT environment mapping: {env}")

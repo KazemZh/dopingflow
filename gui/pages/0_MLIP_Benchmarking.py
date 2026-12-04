@@ -6,6 +6,7 @@ import tempfile
 import pandas as pd
 import streamlit as st
 import toml
+from dopingflow.gpaw_xc import xc_input, normalize_xc
 
 from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status_sections
 from dopingflow.benchmark_plots import figures
@@ -34,7 +35,9 @@ mode = st.selectbox("Reference mode", ["import","hybrid","run"], index=["import"
 ref = st.text_input("Separate labeled DFT file or directory (optional; otherwise use inline labels)", dft.get("reference_file",""))
 st.warning("Imported energies, forces and stresses must be DFT labels with consistent settings and matching atom order. No automatic functional or energy-reference correction is applied.")
 a,b,c = st.columns(3)
-xc = a.text_input("GPAW XC", dft.get("xc","PBE"))
+xc = xc_input(a, dft.get("xc", "PBE"), key="benchmark_xc:"+str(path), label="GPAW XC functional")
+if mode != "run":
+    st.caption("Imported DFT labels are not recalculated or converted by selecting XC. In hybrid mode, missing labels use this functional; ensure imported labels match it.")
 cutoff = b.number_input("Cutoff (eV)", min_value=1.0, value=float(dft.get("cutoff",500)))
 kpts = c.text_input("k-point mesh", " ".join(map(str,dft.get("kpts",[2,2,2]))))
 smearing = a.number_input("Smearing (eV)", min_value=0.0, value=float(dft.get("smearing",.05)))
@@ -226,7 +229,7 @@ scale = st.text_input("Optional supercell repeats of first structure; separate w
 def save():
     envs = mapped_environments()
     model_list = pack_queue(selected_models)
-    dc = dict(mode=mode, backend="gpaw", environment="dft", xc=xc, cutoff=cutoff,
+    dc = dict(mode=mode, backend="gpaw", environment="dft", xc=normalize_xc(xc), cutoff=cutoff,
               kpts=[int(x) for x in kpts.split()], smearing=smearing)
     if spin != "auto":
         dc["spinpol"] = spin == "true"
