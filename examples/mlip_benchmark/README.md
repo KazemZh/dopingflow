@@ -21,14 +21,48 @@ Set category in EXTXYZ frame metadata to group by e.g. pristine/doped/vacancy. S
 
 Output contains summary.csv/json, structures.csv, force_parity.csv, scaling.csv, pareto.json, status.json, dataset.json, DFT labels, per-worker logs/cache/metadata and plots. Individual failed workers do not stop other models. A probe loads calculators but does not prove element support or DFT convergence. Inspect status and logs; failed predictions can be retried.
 
-This first release covers single-point benchmarking and scaling, not geometry optimization, vacancy/formation energies, parallel resource scheduling, automatic model application to other stages or memory profiling.
+This first release covers single-point benchmarking and scaling, not geometry optimization, vacancy/formation energies, parallel resource scheduling, automatic model application to other stages or full process-tree memory profiling.
 
 The GUI's Auto-detect Conda environments button lists installed environment prefixes; copy the relevant name or prefix to each mapping. The CLI returns a nonzero exit status for incomplete predictions/references while preserving results. GPU timing requires correct device selection; the probe verifies visible CUDA availability for GPU workers, not actual utilization.
 
 For a dataset with only one structure per composition, select `None` for the GUI energy requirement and use force accuracy; raw energy may be selected explicitly, with caution about model energy offsets. The GUI displays a suggested relaxation configuration without changing the existing workflow.
 
-The Models and timing GUI has one reusable selection panel. Choose the model family first, select multiple checkpoints, and choose heads/tasks independently for each multi-head checkpoint. Choose a single CPU or CUDA device, then Add model. Every selected checkpoint/head combination is appended to the compact list. Duplicate configurations are skipped. Remove deletes one listed configuration; Clear all models empties the list. Existing TOML entries load into the list, including older multi-device entries (displayed separately and regrouped on save). Refresh checkpoint list reads the catalog in the mapped environment for MACE/DPA; it does not download weights. Initial choices use workflow-known catalogs; checkpoint/head compatibility is validated by the worker. All 40 DPA4C originals are listed offline, with existing device-matched frozen/compressed exports. MACE and DPA support local checkpoints.
+The Models and timing GUI has one reusable selection panel. Choose the model family first, select multiple checkpoints, and choose heads/tasks independently for each multi-head checkpoint. Choose a single CPU or CUDA device, then Add model. Every selected checkpoint/head combination is appended to the compact list. Duplicate configurations are skipped. Move up/down changes the exact execution order (including interleaved CPU/GPU entries); Remove deletes one listed configuration; Clear all models empties the list. Existing TOML entries load into the list, including older multi-device entries (displayed separately and regrouped on save). Refresh checkpoint list reads the catalog in the mapped environment for MACE/DPA; it does not download weights. Initial choices use workflow-known catalogs; checkpoint/head compatibility is validated by the worker. All 40 DPA4C originals are listed offline, with existing device-matched frozen/compressed exports. MACE and DPA support local checkpoints.
 
 ## Benchmark DPA4C deployment formats
 
 Map the DPA4C environment to a compatible build such as the tested export environment `dopingflow-dpa-dev`. Use the main README to download and prepare archives; the benchmark does not compile them automatically. Select CPU and add the original `DPA4C-Neo-OMat24` and the prepared `DPA4C-Neo-OMat24 | compressed | CPU` as separate configurations. The latter saves as `dpa4c:compressed:cpu:DPA4C-Neo-OMat24`. For CUDA prepare separately on the target GPU and select CUDA. Refresh the catalog in the mapped environment if needed. The worker fingerprints the actual resolved DPA checkpoint for resume. The sample TOML contains commented example entries.
+
+
+## Execution order and peak memory
+
+Use the numbered rows and ↑ / ↓ buttons to reorder selected configurations. Save
+configuration stores an optional `model_order` list of name/device pairs, so
+reloading the TOML and running via CLI retain the order even for grouped legacy
+multi-device entries. DFT references are still prepared first. Reordering alone
+does not invalidate calculator or structure cache keys.
+
+The summary CSV/JSON, GUI and exported charts report:
+
+* `peak_ram_mib`: operating-system peak resident set size of the ML worker
+  process, including initialization, warm-up, timed calls and scaling.
+* `peak_gpu_mib`: peak observed NVIDIA compute-process VRAM (MiB), sampled
+  with nvidia-smi approximately every 0.5 seconds, plus a final sample.
+* `peak_torch_reserved_mib`: PyTorch CUDA allocator peak reserved memory
+  when available; this is not total device memory.
+
+These are process-level high-water marks, not model file sizes or incremental
+allocations. CPU RSS excludes child processes; GPU polling can miss transient
+peaks and may slightly perturb timings. Missing readings are null, not zero.
+Per-structure/scaling fields are cumulative through that evaluation, not
+independent per-size peaks. A summary takes the maximum of recorded results
+(including reused results and scaling) and the current worker high-water mark.
+A terminated worker may not write its final measurement. Linux and macOS
+provide peak RSS; unsupported platforms may report it unavailable.
+
+This update introduces a separate ML-only worker and cache fingerprint so older
+ML predictions are recalculated once to obtain memory metrics. The original DFT
+worker and its cache signature are unchanged; valid existing DFT caches can
+still be reused. No extra memory-profiling package is required; NVIDIA GPU
+sampling requires working nvidia-smi. Use the same hardware, threads, dataset
+and execution conditions for comparable measurements.

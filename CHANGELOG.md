@@ -14,6 +14,9 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### MLIP benchmarking improvements
+- Reorder selected model/device rows using up/down controls; persist exact execution order without renaming models or changing DFT cache keys.
+- Report peak worker RSS, sampled NVIDIA process VRAM and PyTorch reserved VRAM in ML summary/structure/scaling results and plots. Separate memory-aware ML worker preserves the original DFT cache signature.
 ### DPA4C deployment
 - Catalog all 40 verified DPA4C originals and reuse existing device-specific frozen/compressed archives in all MLFF selectors and MLIP Benchmarking.
 - Prepare CPU/CUDA exports with the CLI, preserving existing files and individual logs; retain the removal of the standalone DPA Model Manager.

@@ -1193,4 +1193,4 @@ See [DPA examples](examples/dpa_backends/README.md) and [documentation](docs/sou
 
 ## MLIP benchmarking and model selection
 
-Compare MACE, GRACE, UMA, M3GNet, DPA4/DPA4C against DFT using separate existing Conda or Python virtual environments. See [the benchmark setup and example](examples/mlip_benchmark/README.md). Run `dopingflow mlip-benchmark -c benchmark.toml` or use the MLIP Benchmarking GUI page.
+Compare MACE, GRACE, UMA, M3GNet, DPA4/DPA4C against DFT using separate existing Conda or Python virtual environments. See [the benchmark setup and example](examples/mlip_benchmark/README.md). Run `dopingflow mlip-benchmark -c benchmark.toml` or use the MLIP Benchmarking GUI page. Move selected models up/down to set the sequential order; peak worker RAM, sampled NVIDIA VRAM and PyTorch reserved VRAM are reported in summary files and plots. Existing valid DFT caches remain reusable; older ML runs must be evaluated once to populate memory metrics.
