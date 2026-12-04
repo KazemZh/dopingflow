@@ -66,3 +66,7 @@ worker and its cache signature are unchanged; valid existing DFT caches can
 still be reused. No extra memory-profiling package is required; NVIDIA GPU
 sampling requires working nvidia-smi. Use the same hardware, threads, dataset
 and execution conditions for comparable measurements.
+
+## Selecting the DFT functional
+
+In MLIP Benchmarking choose **GPAW XC functional** or set `xc` under `[mlip_benchmark.dft]`. PBE remains the default. For r²SCAN use `xc = "r2SCAN"` (equivalent to `MGGA_X_R2SCAN+MGGA_C_R2SCAN`) and `mode = "run"` for new DFT labels. One functional per run; changing the functional separates DFT cache identities. Imported labels are not changed or independently verified; hybrid-mode imported labels must match the new reference settings. Retain separate output directories for complete reports. See [GPAW functionals](../../docs/source/gpaw_functionals.rst) for Libxc/PAW requirements and custom choices.

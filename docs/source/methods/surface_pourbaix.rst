@@ -398,3 +398,11 @@ DPA4C prepared models use device-qualified aliases, for example
 ``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
 See :doc:`../dpa_backends` for downloading all 40 originals, creating
 frozen/compressed exports and choosing the matching runtime device.
+
+GPAW XC selection
+-----------------
+
+The shared GUI selector and TOML ``xc`` field support PBE (default), r²SCAN,
+SCAN and other compatible functionals or custom GPAW/Libxc values. The effective
+functional is included in the DFT cache identity. See :doc:`../gpaw_functionals`
+for exact names, limitations and installation requirements.

@@ -440,3 +440,7 @@ download, preparation, and TOML commands.
 In MLIP Benchmarking, map DPA4C to a compatible development environment (e.g. `dopingflow-dpa-dev`), choose the execution device, refresh the checkpoint list if necessary and add original/compressed models separately. Device-qualified archives are limited to the matching device. The existing multi-environment benchmark workflow is retained.
 
 The MLIP Benchmarking selected-model list includes numbered rows and move-up/down controls; save/run preserves the exact order. Results show peak worker RAM (MiB), sampled NVIDIA VRAM (MiB), and PyTorch peak reserved VRAM when available, with summary and scaling plots. GPU sampling may miss transient peaks; null means unavailable. Existing valid DFT caches are preserved. See [benchmark documentation](../examples/mlip_benchmark/README.md) for measurement definitions.
+
+## GPAW functional selection
+
+Use the shared **XC functional** dropdown in MLIP Benchmarking, DFT oxidation (automatic/electronic), Electronic Conductivity and Surface Pourbaix optional DFT refinement. PBE remains the default. Select r²SCAN, SCAN or another supported preset, or enter a custom GPAW/Libxc string or JSON dictionary. The selection is saved as `xc`. Imported benchmark reference labels are not changed; verify their settings before hybrid calculations. See [the GPAW functional guide](../docs/source/gpaw_functionals.rst) for requirements and cache behavior.

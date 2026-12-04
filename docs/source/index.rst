@@ -43,6 +43,7 @@ User Guide
    workflow_overview
    installation_and_usage
    dpa_backends
+   gpaw_functionals
    required_inputs
    input_file
    input_file_phase_diagram

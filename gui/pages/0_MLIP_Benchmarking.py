@@ -312,6 +312,14 @@ rows = json.loads((output/"summary.json").read_text())
 from datetime import datetime
 summary_time = datetime.fromtimestamp((output/"summary.json").stat().st_mtime).astimezone()
 st.caption(f"Benchmark summary generated: {summary_time:%Y-%m-%d %H:%M:%S %Z}. Environment tests do not update this summary.")
+manifest_path = output / "benchmark_config.json"
+if manifest_path.is_file():
+    previous_dft = json.loads(manifest_path.read_text()).get("dft", {})
+    previous_mode = previous_dft.get("mode", "import")
+    if previous_mode == "import":
+        st.caption("DFT reference mode: imported labels (XC not independently verified).")
+    else:
+        st.caption(f"DFT reference mode: {previous_mode}; GPAW XC: {previous_dft.get('xc', 'PBE')}. Imported labels, if any, are not independently verified.")
 st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
 st.dataframe(rows, use_container_width=True, column_config={
     "peak_ram_mib": st.column_config.NumberColumn("Peak RAM (MiB)", format="%.1f"),

@@ -14,6 +14,9 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### GPAW functional selection
+- Shared XC functional dropdown in MLIP Benchmarking, DFT oxidation, conductivity and Surface Pourbaix refinement; common presets, SCAN/r²SCAN aliases and custom GPAW/Libxc names/dictionaries.
+- Canonicalize effective XC for GPAW inputs and cache identities while retaining compatible PBE cache reuse; document imported-reference limitations.
 ### MLIP benchmarking improvements
 - Reorder selected model/device rows using up/down controls; persist exact execution order without renaming models or changing DFT cache keys.
 - Report peak worker RSS, sampled NVIDIA process VRAM and PyTorch reserved VRAM in ML summary/structure/scaling results and plots. Separate memory-aware ML worker preserves the original DFT cache signature.

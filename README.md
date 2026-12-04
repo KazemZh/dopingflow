@@ -1194,3 +1194,40 @@ See [DPA examples](examples/dpa_backends/README.md) and [documentation](docs/sou
 ## MLIP benchmarking and model selection
 
 Compare MACE, GRACE, UMA, M3GNet, DPA4/DPA4C against DFT using separate existing Conda or Python virtual environments. See [the benchmark setup and example](examples/mlip_benchmark/README.md). Run `dopingflow mlip-benchmark -c benchmark.toml` or use the MLIP Benchmarking GUI page. Move selected models up/down to set the sequential order; peak worker RAM, sampled NVIDIA VRAM and PyTorch reserved VRAM are reported in summary files and plots. Existing valid DFT caches remain reusable; older ML runs must be evaluated once to populate memory metrics.
+
+
+## GPAW DFT exchange-correlation functionals
+
+The GUI provides an **XC functional** selector in MLIP Benchmarking,
+Oxidation States (DFT automatic/electronic), Electronic Conductivity and
+Surface Pourbaix DFT refinement. PBE is the default. Choose PBEsol, RPBE,
+revPBE, LDA, BLYP, SCAN, r²SCAN, TPSS, M06-L, hybrid/nonlocal functionals,
+or enter a custom GPAW/Libxc name or advanced XC dictionary.
+
+For a new r²SCAN benchmark:
+
+```toml
+[mlip_benchmark.dft]
+mode = "run"
+backend = "gpaw"
+environment = "dft"
+xc = "r2SCAN" # equivalent to MGGA_X_R2SCAN+MGGA_C_R2SCAN
+cutoff = 600
+kpts = [4, 4, 4]
+smearing = 0.05
+```
+
+Converge the cutoff and mesh; the values are examples. Use the same `xc` key
+in `[oxidation.dft_auto]`, `[oxidation.dft_electronic]`,
+`[conductivity.dft]` and `[surface_pourbaix.dft]`. Different XC functionals
+produce distinct DFT cache identities; valid PBE caches remain reusable.
+One functional is used per benchmark run. Imported labels are not converted
+or verified by the XC selector; in hybrid mode their reference settings must
+match the new calculations. Save separate output directories for complete
+reports from different functionals.
+
+Check `gpaw info` in the mapped environment. Meta-GGA and hybrid functionals
+require compatible Libxc/PAW setups and may have property/mode limitations.
+No silent fallback to PBE is performed. See
+[the functional guide](docs/source/gpaw_functionals.rst) and
+[GPAW XC documentation](https://gpaw.readthedocs.io/documentation/xc/functionals.html).

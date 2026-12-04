@@ -484,6 +484,8 @@ def parse_surface_pourbaix_config(
     )
     for key, value in dft_defaults.items():
         dft.setdefault(key, value)
+    from dopingflow.gpaw_xc import normalize_xc
+    dft["xc"] = normalize_xc(dft["xc"])
     dft["max_states_per_surface"] = int(dft["max_states_per_surface"])
     dft["candidate_window_eV"] = float(dft["candidate_window_eV"])
     section["dft"] = dft

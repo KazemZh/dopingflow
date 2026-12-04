@@ -76,13 +76,15 @@ def xc_input(column, value="PBE", *, key, label="XC functional"):
                                 help="Use a GPAW name or Libxc exchange+correlation identifier; advanced users can supply a JSON XC dictionary.")
         if not raw.strip():
             column.warning("Enter a custom XC functional before saving or running.")
-            return ""
+            import streamlit as st
+            st.stop()
         if raw.lstrip().startswith("{"):
             try:
                 return normalize_xc(json.loads(raw))
             except (ValueError, TypeError) as exc:
                 column.error(str(exc))
-                return ""
+                import streamlit as st
+                st.stop()
         return normalize_xc(raw)
     if choice.startswith("MGGA_") or choice in ("TPSS", "M06-L"):
         column.caption("Requires compatible Libxc; verify meta-GGA convergence in the DFT environment.")

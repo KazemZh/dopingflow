@@ -417,3 +417,68 @@ def test_dft_launch_keeps_original_worker(tmp_path, monkeypatch):
     b.launch(dict(base, backend="gpaw"), {"manager": "current"}, tmp_path, tmp_path, [])
     b.launch(dict(base, backend="mace"), {"manager": "current"}, tmp_path, tmp_path, [])
     assert calls == ["dopingflow.benchmark_worker", "dopingflow.benchmark_memory_worker"]
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("PBE", "PBE"), (" pbe ", "PBE"), ("SCAN", "MGGA_X_SCAN+MGGA_C_SCAN"),
+    ("r2scan", "MGGA_X_R2SCAN+MGGA_C_R2SCAN"),
+    ("r²SCAN", "MGGA_X_R2SCAN+MGGA_C_R2SCAN"),
+    ("MGGA_X_R2SCAN+MGGA_C_R2SCAN", "MGGA_X_R2SCAN+MGGA_C_R2SCAN"),
+    ("PBEsol", "PBEsol"), ("GGA_X_B88+GGA_C_LYP", "GGA_X_B88+GGA_C_LYP"),
+])
+def test_gpaw_xc_names(value, expected):
+    from dopingflow.gpaw_xc import normalize_xc
+    assert normalize_xc(value) == expected
+
+
+def test_gpaw_xc_hybrid_and_custom_mapping():
+    from dopingflow.gpaw_xc import gpaw_xc_argument, normalize_xc
+    assert gpaw_xc_argument("PBE0") == {"name": "PBE0", "backend": "pw"}
+    assert gpaw_xc_argument("B3LYP") == {"name": "B3LYP", "backend": "pw"}
+    assert gpaw_xc_argument("HSE06") == "HSE06"
+    assert gpaw_xc_argument({"name": "PBE", "stencil": 2}) == {"name": "PBE", "stencil": 2}
+    with pytest.raises(ValueError):
+        normalize_xc("")
+    with pytest.raises(ValueError):
+        normalize_xc({"stencil": 2})
+
+
+def test_dft_xc_cache_identity(tmp_path):
+    from dopingflow.mlip_benchmark import dft_job, _job_dir
+    from dopingflow.dft_cache import electronic_settings
+    env = {"manager": "current"}
+    config = {"dft": {"mode": "run", "xc": "PBE"}, "environments": {"dft": env}}
+    pbe, _ = dft_job(config)
+    assert pbe["dft"] == config["dft"]  # old PBE cache identity unchanged
+    config["dft"]["xc"] = "r2SCAN"
+    r2, _ = dft_job(config)
+    assert r2["dft"]["xc"] == "MGGA_X_R2SCAN+MGGA_C_R2SCAN"
+    assert _job_dir(tmp_path, pbe, env) != _job_dir(tmp_path, r2, env)
+    config["dft"]["xc"] = r2["dft"]["xc"]
+    assert dft_job(config)[0] == r2
+    assert electronic_settings({"xc": "r2SCAN"}) == electronic_settings({"xc": r2["dft"]["xc"]})
+    assert electronic_settings({"xc": "PBE"}) != electronic_settings({"xc": "r2SCAN"})
+    assert electronic_settings({})["xc"] == "PBE"
+
+
+def test_gui_gpaw_xc_selection_saved(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    xc = next(w for w in app.selectbox if w.label == "GPAW XC functional")
+    assert xc.value == "PBE"
+    xc.select("MGGA_X_R2SCAN+MGGA_C_R2SCAN").run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    cfg = toml.load(tmp_path / "benchmark.toml")["mlip_benchmark"]
+    assert cfg["dft"]["xc"] == "MGGA_X_R2SCAN+MGGA_C_R2SCAN"
+    reloaded = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not reloaded.exception
+    assert next(w for w in reloaded.selectbox if w.label == "GPAW XC functional").value == cfg["dft"]["xc"]
