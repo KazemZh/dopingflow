@@ -11,7 +11,7 @@ from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status
 from dopingflow.benchmark_plots import figures
 from dopingflow.environments import discover_conda_environments, run_worker
 from dopingflow.benchmark_catalog import (FAMILY_LABELS, CUSTOM, DEFAULTS, fallback_choices,
-    task_choices, initial_queue, add_selections, pack_queue, checkpoint_label, choices_for_device)
+    task_choices, initial_queue, add_selections, pack_queue, checkpoint_label, choices_for_device, move_entry, queue_order)
 
 st.set_page_config(page_title="MLIP Benchmarking", layout="wide")
 st.title("MLIP Benchmarking & Model Selection")
@@ -181,6 +181,10 @@ def remove_entry(index):
     st.session_state[state_key] = [row for i,row in enumerate(st.session_state[state_key]) if i != index]
 
 
+def reorder_entry(index, offset):
+    st.session_state[state_key] = move_entry(st.session_state[state_key], index, offset)
+
+
 def clear_entries():
     st.session_state[state_key] = []
 
@@ -188,17 +192,24 @@ def clear_entries():
 selected_models = st.session_state[state_key]
 st.markdown(f"**Selected benchmark models ({len(selected_models)})**")
 if selected_models:
-    headers = st.columns([1.1,2.4,1.6,1.1,.8,.8])
-    for col, label in zip(headers, ("Model family","Checkpoint / sub-model","Task / head","Environment","Device","Action")):
+    st.caption("Use ↑ / ↓ to change the execution order. DFT references are prepared first.")
+    headers = st.columns([.5,1.1,2.4,1.2,1.1,.8,1.9])
+    for col, label in zip(headers, ("Order","Model family","Checkpoint / sub-model","Task / head","Environment","Device","Actions")):
         col.markdown("**" + label + "**")
     for i, row in enumerate(selected_models):
-        cols = st.columns([1.1,2.4,1.6,1.1,.8,.8])
-        cols[0].write(FAMILY_LABELS[row["backend"]])
-        cols[1].write(row["model"] or "Default")
-        cols[2].write(row["task"] or "Default")
-        cols[3].write(row["environment"])
-        cols[4].write(row["devices"][0].upper() + (f":{row.get('gpu_id',0)}" if row["devices"][0]=="cuda" else ""))
-        cols[5].button("Remove", key=scope+f":remove:{i}", on_click=remove_entry, args=(i,))
+        cols = st.columns([.5,1.1,2.4,1.2,1.1,.8,1.9])
+        cols[0].write(i + 1)
+        cols[1].write(FAMILY_LABELS[row["backend"]])
+        cols[2].write(checkpoint_label(row["model"]) or "Default")
+        cols[3].write(row["task"] or "Default")
+        cols[4].write(row["environment"])
+        cols[5].write(row["devices"][0].upper() + (f":{row.get('gpu_id',0)}" if row["devices"][0]=="cuda" else ""))
+        up, down, remove = cols[6].columns([1,1,2])
+        up.button("↑", key=scope+f":up:{i}", on_click=reorder_entry, args=(i,-1),
+                  disabled=i == 0, help="Move model up")
+        down.button("↓", key=scope+f":down:{i}", on_click=reorder_entry, args=(i,1),
+                    disabled=i == len(selected_models)-1, help="Move model down")
+        remove.button("Remove", key=scope+f":remove:{i}", on_click=remove_entry, args=(i,))
     st.button("Clear all models", key=scope+":clear", on_click=clear_entries)
 else:
     st.info("No ML models selected. Use the panel above to add models. DFT is configured separately.")
@@ -222,7 +233,7 @@ def save():
     if ref:
         dc["reference_file"] = ref
     new = dict(structures=structures, output_dir=output_dir, environments=envs,
-               models=model_list, dft=dc, cpu_threads=int(threads),
+               models=model_list, model_order=queue_order(selected_models), dft=dc, cpu_threads=int(threads),
                warmup_runs=int(warmup), timing_repeats=int(repeats), stress=stress,
                resume=resume, scaling_repeats=[[int(x) for x in line.split()] for line in scale.split(";") if line.strip()])
     full = toml.load(path) if path.exists() else {}

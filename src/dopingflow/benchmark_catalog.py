@@ -119,10 +119,34 @@ def validate_cards(cards):
     return cards
 
 
+def queue_order(queue):
+    """Persist exact row order even when legacy multi-device entries are grouped."""
+    return [{"name": row["name"], "device": row["devices"][0]} for row in queue]
+
+
+def ordered_entries(entries, order, key):
+    """Honor saved order; append new entries and ignore removed stale entries."""
+    ranks = {}
+    for item in order or []:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and item.get("device") in ("cpu", "cuda"):
+            ranks.setdefault((item["name"], item["device"]), len(ranks))
+    return sorted(entries, key=lambda row: ranks.get(key(row), len(ranks)))
+
+
 def initial_queue(config, defaults):
-    """Expand legacy multi-device entries for display, preserving their labels."""
-    return [dict(card, devices=[device]) for card in initial_cards(config, defaults)
-            for device in card["devices"]]
+    """Expand legacy multi-device entries and restore the exact saved queue."""
+    queue = [dict(card, devices=[device]) for card in initial_cards(config, defaults)
+             for device in card["devices"]]
+    return ordered_entries(queue, config.get("model_order"), lambda row: (row["name"], row["devices"][0]))
+
+
+def move_entry(queue, index, offset):
+    """Return a reordered copy without changing model identifiers or cache keys."""
+    new = list(queue)
+    target = index + offset
+    if 0 <= index < len(new) and 0 <= target < len(new):
+        new[index], new[target] = new[target], new[index]
+    return new
 
 
 def _spec(card):

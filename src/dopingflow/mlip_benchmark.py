@@ -163,7 +163,8 @@ def jobs(config, root):
         raise ValueError("Select at least one ML model")
     if len({(j["name"], j["device"]) for j, _ in result}) != len(result):
         raise ValueError("Duplicate model/device combination")
-    return result
+    from dopingflow.benchmark_catalog import ordered_entries
+    return ordered_entries(result, config.get("model_order"), lambda pair: (pair[0]["name"], pair[0]["device"]))
 
 
 def _job_dir(output, job, env):
