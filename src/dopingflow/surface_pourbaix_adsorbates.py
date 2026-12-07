@@ -35,7 +35,11 @@ def _geometry(options, root):
     if bool(options.get("xyz")) == bool(options.get("molecule")):
         raise ValueError("Specify one XYZ file or one ASE molecule name per geometry")
     atoms = (
-        read(root / options["xyz"], format="xyz", index=0 if options.get("ensemble") else -1)
+        read(
+            root / options["xyz"],
+            format="xyz",
+            index=0 if options.get("ensemble") else -1,
+        )
         if options.get("xyz")
         else molecule(options["molecule"])
     )
@@ -58,13 +62,36 @@ def parse_adsorbates(entries, root):
         ):
             if sum(bool(geometry.get(k)) for k in ("smiles", "xyz", "molecule")) != 1:
                 raise ValueError("Specify exactly one of smiles, xyz or molecule")
-        if entry.get("ensemble"):
+        if entry.get("automatic") and entry.get("smiles"):
+            frames = []
+        elif entry.get("ensemble"):
             from dopingflow.conformer_preparation import check_frames
+
             if not entry.get("xyz") or "counts" not in entry:
                 raise ValueError("An ensemble requires xyz and counts")
             frames = check_frames(read(root / entry["xyz"], index=":", format="xyz"))
         else:
-            frames = conformers(entry) if entry.get("smiles") else [_geometry(entry, root)]
+            frames = (
+                conformers(entry) if entry.get("smiles") else [_geometry(entry, root)]
+            )
+        if entry.get("automatic"):
+            from dopingflow.automatic_adsorption import binding_groups
+            from dopingflow.conformer_preparation import prepare
+
+            if entry.get("smiles"):
+                frames, _ = prepare(
+                    "smiles", entry["smiles"], entry.get("method", "MMFF94")
+                )
+            entry = dict(
+                {
+                    "counts": [1],
+                    "anchors": binding_groups(frames[0]),
+                    "site_types": ["ontop", "bridge", "hollow"],
+                    "heights_A": [1.6, 1.95, 2.3],
+                    "motif_dir": f"molecular_conformers/{name}/motifs",
+                },
+                **entry,
+            )
         ads = frames[0]
         advanced = "counts" in entry
         if advanced:
@@ -218,7 +245,18 @@ def configured_states(slab, normal, inplane, side, cfg, common):
 
     advanced = {k: v for k, v in cfg.get("adsorbates", {}).items() if "counts" in v}
     if advanced:
-        yield from search(slab, outer, normal, inplane, cfg, common, advanced)
+        from dopingflow.automatic_adsorption import starts, imported
+
+        for name, spec in advanced.items():
+            if spec.get("motif_dir"):
+                if cfg.get("automatic_search"):
+                    yield from starts(
+                        slab, outer, normal, inplane, cfg, common, name, spec
+                    )
+                else:
+                    yield from imported(slab, side, outer, cfg, common, name, spec)
+        if not cfg.get("automatic_search"):
+            yield from search(slab, outer, normal, inplane, cfg, common, advanced)
     for name, spec in cfg.get("adsorbates", {}).items():
         if name in advanced:
             continue
@@ -349,7 +387,11 @@ def validate_molecules(parent, initial, relaxed, state, cfg):
     issues = set()
     contacts = []
     start = first
-    for name in names:
+    import json
+
+    poses = json.loads(state.get("poses_json", "[]"))
+    split = False
+    for index, name in enumerate(names):
         size = len(cfg["adsorbates"][name]["symbols"])
         group = range(start, start + size)
         if (
@@ -373,6 +415,14 @@ def validate_molecules(parent, initial, relaxed, state, cfg):
                 ],
             )
         )
+        split_index = None
+        if index < len(poses) and "split_H" in poses[index]:
+            split = True
+            h = poses[index]["split_H"]
+            split_index = start + h
+            attached = {i for i, j in contacts[-1]["bonds"]}
+            if h not in attached or not attached - {h}:
+                issues.add("detached dissociation product")
         start += size
         for i in group:
             for j in range(i + 1, len(relaxed)):
@@ -381,6 +431,8 @@ def validate_molecules(parent, initial, relaxed, state, cfg):
                     + covalent_radii[relaxed[j].specie.Z]
                 )
                 bonded = j in group and initial.get_distance(i, j) <= cutoff
+                if split_index in (i, j):
+                    bonded = False
                 if bonded != (relaxed.get_distance(i, j) <= cutoff):
                     issues.add("changed molecular connectivity")
     import json
@@ -388,7 +440,7 @@ def validate_molecules(parent, initial, relaxed, state, cfg):
     return dict(
         relaxed_contacts_json=json.dumps(contacts),
         pourbaix_eligible=not issues,
-        state_status="invalid" if issues else "intact",
+        state_status="invalid" if issues else ("dissociated" if split else "intact"),
         final_family="invalid" if issues else state["family"],
         final_state_label="",
         postprocess_reason=", ".join(sorted(issues)),

@@ -1240,3 +1240,16 @@ samples single and paired anchors, mixed counts and relaxed parent combinations.
 Open **Molecule Preparation** to upload XYZ, MOL or SDF, or enter SMILES. Rank isolated conformers with MMFF94 or UFF, inspect numbered atoms in 3D, then save selected geometries and binding modes for **Surface Pourbaix**.
 See the [method and reservoir conventions](docs/source/methods/surface_pourbaix.rst)
 before interpreting the sampled minimum-energy coverage maps.
+
+### Automatic adsorption search
+
+Start in **Automatic Adsorption** with a molecule and prepared surfaces.
+DopingFlow selects conformers, proposes binding atoms and site pairs, relaxes
+placements and ranks distinct eligible structures. Optional single-H cleavage
+keeps H on the slab. Inspect or download the recommended geometry, then use
+**Surface Pourbaix → Coverage and coadsorption** to reuse retained motifs.
+Manual Molecule Preparation remains optional.
+
+See the [automatic Pd example](examples/surface_pourbaix/automatic_adsorption.toml)
+and [search and ranking conventions](docs/source/methods/surface_pourbaix.rst).
+Run `dopingflow adsorption-search -c input.toml` before the Pourbaix stage.

@@ -343,6 +343,16 @@ def surface_segregation_cmd(
     typer.echo(f"\nWrote surface segregation output: {output}")
 
 
+@app.command("adsorption-search")
+def adsorption_search_cmd(config: Path = typer.Option(Path("input.toml"), "-c", "--config",exists=True),
+                          dry_run: bool = typer.Option(False,"--dry-run")):
+    """Relax and rank automatic single-molecule adsorption candidates."""
+    from dopingflow.automatic_adsorption import run
+    from dopingflow.surface_pourbaix import tomllib
+    for report in run(tomllib.loads(config.read_text()),config.resolve().parent,dry_run=dry_run):
+        typer.echo(str(report))
+
+
 @app.command("surface-pourbaix")
 def surface_pourbaix_cmd(
     config: Path = typer.Option(Path("input.toml"), "-c", "--config", exists=True),

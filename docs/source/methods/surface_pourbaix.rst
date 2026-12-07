@@ -515,3 +515,89 @@ Check poses_json and increase the arrangement cap when needed.
 This implementation uses RDKit and DopingFlow placement and relaxation.
 DockOnSurf and AdsorbML are methodological references. Neither package
 is invoked. A sampled minimum carries no guarantee of global optimality.
+
+Automatic adsorption search
+---------------------------
+
+Start on **Automatic Adsorption** for a new molecule. The older Molecule
+Preparation page remains available for manual control. Install the molecular
+extra in the environment running the GUI. Use a project with prepared
+surface results or enter slab paths. Verify the displayed calculator and
+exposed face. Save changes to those settings in Surface Pourbaix first.
+
+Enter a species name and SMILES, upload XYZ/MOL/SDF, or provide a file path.
+For formic acid use O=CO. Choose an effort and optionally try H dissociation.
+Click **Run automatic adsorption search**. This saves the project and screens
+the chosen species on each selected slab. Repeat for additional species.
+Preview saves the inputs for a later cluster run. Transfer input.toml, slabs
+and molecular_conformers together. Saving rewrites TOML formatting.
+
+For a standalone CLI example copy examples/surface_pourbaix/automatic_adsorption.toml
+to input.toml beside Pd111.vasp. Run::
+
+    dopingflow adsorption-search -c input.toml --dry-run
+    dopingflow adsorption-search -c input.toml
+    dopingflow surface-pourbaix -c input.toml
+
+The CLI searches every automatic species. Dry runs generate placements without
+loading a calculator. The GUI stores prepared ensembles. In a hand-written
+table automatic = true also accepts SMILES (MMFF94 by default), an ASE
+molecule or XYZ. For a precomputed multi-frame XYZ set ensemble = true and
+counts = [1]. Use the GUI file option Keep coordinates to preserve supplied
+structures. Automatic regeneration uses the first record and can change
+coordinates. GUI preparation tries MMFF94, UFF and finally supplied coordinates
+when available. Inspect inferred connectivity, especially for ions and radicals.
+
+Sampling and ranking
+~~~~~~~~~~~~~~~~~~~~
+
+* The search uses DopingFlow and RDKit directly. It does not require
+  DockOnSurf or AdsorbML. Each atom is a possible anchor. Non-H pairs
+  separated by 1.4 to 4.5 angstrom in the first conformer are candidates
+  for paired binding. Top, bridge and hollow sites come from the exposed
+  layer. Symmetry permutations reduce equivalent primary sites. Compatible
+  second sites, heights, tilts, twists, lateral offsets and random orientations are sampled.
+* Quick, Standard and Thorough cap the number of initial slab relaxations
+  at 24, 128 and 512 per species and slab. Clean and isolated references
+  are additional. Periodic overlap checks reject implausible starts.
+  Optional dissociation moves a single H from C, N, O or S to the same
+  slab. This conserves composition. A lone detached H can also be recognized
+  after relaxation when enabled. Other connectivity changes are excluded.
+  This is a limited cleavage search. It does not calculate barriers.
+* Only converged, eligible structures are ranked. The relative energy is
+  the relaxed total energy minus the lowest eligible energy for this slab
+  and composition. The electronic adsorption estimate subtracts the relaxed
+  clean slab and lowest converged isolated molecule of the same composition.
+  Missing reference convergence leaves that estimate blank. Verify isolation,
+  charge, spin and model accuracy. These energies omit solution corrections.
+* Duplicate filtering compares energies within 0.02 eV and sorted periodic
+  distances grouped by element and slab membership, clipped at 6 angstrom,
+  within 0.12 angstrom. This approximate test can merge distinct motifs or
+  retain equivalent ones. Binding labels estimate coordination from distances.
+  Inspect the structures and repeat with larger budgets and different seeds.
+* By default up to five distinct structures within 0.5 eV are kept.
+  The species and slab output directory contains ranking.csv, settings.json,
+  selected.json, retained VASP files and screening checkpoints. Rank one is
+  the lowest sampled eligible structure. Raw totals across different slabs
+  or compositions are not comparable. Re-run after changing surfaces,
+  constraints, calculator or search settings.
+
+Coverage handoff
+~~~~~~~~~~~~~~~~
+
+Open **Surface Pourbaix** and use **Coverage and coadsorption**. Select counts
+per species and review reservoirs. Keep only clean among built-in families
+when all species are supplied by the automatic search. Include intermediate
+counts for sequential parents. Single-molecule geometries are loaded from
+selected.json for the matching slab and face and screened with the current
+calculator. Higher counts combine independent placements with eligible
+relaxed parents, including slab-preserving translations where available.
+The parent budget and steric clashes limit combinations. Check actual
+coverage rows for omissions. Re-screening allows changed geometries and
+energies. Optional downstream DFT refinement uses the usual Pourbaix settings.
+
+A split H remains part of the original molecular inventory. Its coverage
+counts one parent molecule. To compete deprotonated species without that H,
+add a separate species and balance its reference. For atomic H, O, OH or
+water derived from water and CHE choose water and CHE only. The minimum
+diagram describes the sampled states under the chosen reservoirs.

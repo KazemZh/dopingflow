@@ -49,7 +49,8 @@ project_root = Path(
     st.sidebar.text_input("Project root", value=st.session_state.get("molecular_root",str(Path.cwd())), key="surface_pourbaix_project_root")
 ).expanduser().resolve()
 st.session_state.molecular_root = str(project_root)
-st.page_link("pages/9_Molecule_Preparation.py",label="Prepare molecules and select conformers")
+st.page_link("pages/9_Automatic_Adsorption.py",label="Run automatic adsorption search")
+st.page_link("pages/9_Molecule_Preparation.py",label="Manual molecule preparation and binding overrides")
 config_path = project_root / "input.toml"
 if not config_path.exists():
     st.error(f"No input.toml found at {config_path}")
@@ -744,7 +745,7 @@ with st.expander("Configuration & run controls", expanded=True):
                            counts=str(v.get("counts","percentage mode")),anchors=str(v.get("anchors",v.get("anchor_index",0))))
                       for k,v in molecules.items()],hide_index=True)
     else:
-        st.caption("Use Molecule Preparation to add molecular species. For a molecular-only search leave built-in families unselected.")
+        st.caption("Use Automatic Adsorption to find and rank molecular binding geometries. For a molecular-only search leave built-in families unselected.")
     with st.expander("Advanced molecular settings and raw TOML"):
         adsorbate_text = st.text_area("Adsorbate tables", value=toml.dumps(saved.get("adsorbates", {})),
                                       height=320)
@@ -764,6 +765,29 @@ with st.expander("Configuration & run controls", expanded=True):
         except ValueError as exc:
             st.error(f"Invalid adsorbate TOML: {exc}")
             st.stop()
+    automatic = {k:v for k,v in adsorbates.items() if v.get("motif_dir") or v.get("automatic")}
+    if automatic:
+        st.subheader("Coverage and coadsorption")
+        st.caption("Single-molecule minima are read from Automatic Adsorption and screened again with the current calculator. Higher counts add independent placements and combinations of relaxed parents.")
+        combinations_count=1
+        for name,spec in automatic.items():
+            spec.setdefault("counts",[1])
+            a,b=st.columns(2)
+            counts=a.multiselect(f"{name} molecules per slab",sorted(set(range(1,51))|set(spec["counts"])),default=spec["counts"])
+            spec["counts"]=sorted(set(counts)|{1})
+            combinations_count*=1+len(spec["counts"])
+            choices=["Neutral molecule","Other neutral SMILES","Water and CHE only"]
+            idx=2 if spec.get("reference_copies",1)==0 else (1 if "smiles" in spec.get("reference",{}) else 0)
+            reference=b.selectbox(f"{name} reservoir",choices,index=idx)
+            if reference==choices[1]:
+                spec["reference"]={"smiles":st.text_input(f"{name} reference SMILES",spec.get("reference",{}).get("smiles","O=CO"))}
+            elif idx==1:
+                spec.pop("reference",None)
+            spec["reference_copies"]=0 if reference==choices[2] else 1
+            if spec["reference_copies"]:
+                spec["activity"]=a.number_input(f"{name} reference activity",value=float(spec.get("activity",1.)),format="%.8g")
+                spec["free_energy_correction_eV"]=b.number_input(f"{name} reference correction (eV)",value=float(spec.get("free_energy_correction_eV",0.)))
+        st.info(f"{combinations_count-1} automatic-species compositions before filtering. One molecule is always included for parent selection. Check reference consistency across species.")
     st.markdown("**Slab faces and exposed atoms**")
     s1, s2, s3, s4 = st.columns(4)
     side_options = ["dopant-nearest", "top", "bottom", "both"]

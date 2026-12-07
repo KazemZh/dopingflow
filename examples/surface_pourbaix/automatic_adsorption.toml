@@ -1,0 +1,30 @@
+# Supply your prepared slab or remove slab_files to discover surface results.
+[surface_pourbaix]
+enabled = true
+slab_files = ["Pd111.vasp"]
+placement_side = "top"
+state_families = ["clean"]
+
+[surface_pourbaix.screen]
+backend = "mace"
+model = "mh-1"
+task = "matpes_r2scan"
+device = "cpu"
+relax = true
+
+[surface_pourbaix.adsorbates.HCOOH]
+automatic = true
+smiles = "O=CO"
+effort = "Standard"
+dissociate = true
+retain = 5
+window_eV = 0.5
+counts = [1, 2]
+
+# Optional coadsorbed H, balanced against CHE.
+# [surface_pourbaix.adsorbates.H]
+# automatic = true
+# molecule = "H"
+# reference_copies = 0
+# counts = [1, 2]
+# heights_A = [1.0, 1.5]

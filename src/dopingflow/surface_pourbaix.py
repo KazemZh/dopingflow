@@ -439,6 +439,8 @@ def _run_one_surface(
                     result.get("error", "ML relaxation failed")
                 ),
             }
+        if any(cfg["adsorbates"][k].get("motif_dir") for k in state.get("components",[])) and result.get("status")=="ok" and cfg["screen"]["relax"] and not result.get("converged"):
+            validation.update(pourbaix_eligible=False,state_status="unconverged",postprocess_reason="Automatic adsorption relaxation did not converge")
         record.setdefault("water_count", 0)
         record.update(validation)
         records.append(record)

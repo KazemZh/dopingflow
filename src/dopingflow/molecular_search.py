@@ -44,8 +44,8 @@ def align(a, b):
     return Rotation.align_vectors([b / np.linalg.norm(b)], [a / np.linalg.norm(a)])[0]
 
 
-def pose(slab, pool, spec, rng, normal, tangent, frame=None):
-    i = int(rng.integers(len(pool)))
+def pose(slab, pool, spec, rng, normal, tangent, frame=None, site=None):
+    i = int(rng.integers(len(pool))) if site is None else site
     kind, sign, point = pool[i]
     n = sign * normal
     anchors = spec.get("anchors", [[spec["anchor_index"]]])
@@ -120,6 +120,8 @@ def search(slab, outer, normal, tangent, cfg, common, specs):
     sizes = [[0, *dict.fromkeys(s["counts"])] for s in specs.values()]
     for counts in product(*sizes):
         names = [k for k, c in zip(specs, counts) for _ in range(c)]
+        if len(names) == 1 and specs[names[0]].get("motif_dir"):
+            continue
         if not names or any(not pools[k] for k in names):
             continue
         label = "+".join(f"{k}-{v}" for k, v in Counter(names).items())
@@ -242,13 +244,28 @@ def extend_parents(slab, planned, records, cfg):
         ]
         return sorted(rows, key=lambda r: r["ml_energy_eV"])[:cap]
 
+    # Translate only by genuine in-plane symmetries of this decorated slab.
+    translations = [np.zeros(3)]
+    if any(s.get("motif_dir") for s in cfg["adsorbates"].values()):
+        from pymatgen.symmetry.analyzer import SpacegroupAnalyzer
+
+        for op in SpacegroupAnalyzer(slab, symprec=0.01).get_symmetry_operations():
+            t = op.translation_vector % 1
+            if (
+                np.allclose(op.rotation_matrix, np.eye(3))
+                and abs(t[2] - round(t[2])) < 1e-7
+                and not np.allclose(t, 0)
+            ):
+                translations.append(t)
     for names, template in sorted(groups.items(), key=lambda item: len(item[0])):
         if len(names) < 2:
             continue
         accepted = 0
-        for left, right in product(ranked(names[:-1]), ranked(names[-1:])):
+        for left, right, shift in product(
+            ranked(names[:-1]), ranked(names[-1:]), translations
+        ):
             a, b = [Structure.from_file(r["ml_structure_path"]) for r in (left, right)]
-            added = b.frac_coords[len(slab) :]
+            added = b.frac_coords[len(slab) :] + shift
             radii = covalent_radii[list(a.atomic_numbers)]
             other = covalent_radii[list(b.atomic_numbers)[len(slab) :]]
             if np.any(
@@ -257,8 +274,11 @@ def extend_parents(slab, planned, records, cfg):
             ):
                 continue
             for site in list(b)[len(slab) :]:
-                a.append(site.species, site.frac_coords, properties=site.properties)
+                a.append(
+                    site.species, site.frac_coords + shift, properties=site.properties
+                )
             poses = json.loads(left["poses_json"]) + json.loads(right["poses_json"])
+            poses[-1]["translation_fractional"] = shift.tolist()
             accepted += 1
             yield dict(
                 template,

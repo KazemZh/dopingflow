@@ -448,3 +448,10 @@ Use the shared **XC functional** dropdown in MLIP Benchmarking, DFT oxidation (a
 ## Molecule Preparation
 
 Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then reopen Surface Pourbaix. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
+
+## Automatic Adsorption
+
+For routine searches start here. Supply a molecule, verify the surfaces and
+calculator, then run. Inspect ranked structures and download POSCAR files.
+Use Surface Pourbaix for coverage, reservoirs and potential/pH settings.
+The separate Molecule Preparation page provides manual overrides.
