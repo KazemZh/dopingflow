@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+molecular = ["ase>=3.22", "rdkit>=2023.9"]
 benchmark = ["ase>=3.22", "pandas>=2.0,<3", "plotly>=5.18"]
 
 # On Linux/Conda, install the compiled BoltzTraP2 package first:

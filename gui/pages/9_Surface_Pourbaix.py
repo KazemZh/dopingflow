@@ -736,13 +736,33 @@ with st.expander("Configuration & run controls", expanded=True):
     )]
 
     with st.expander("User-defined adsorbates", expanded=bool(saved.get("adsorbates"))):
-        st.caption("Configured molecules compete alongside the selected state families. Define one TOML table per adsorbate. Use an ASE molecule name or a local XYZ file. "
+        st.caption("Configured molecules compete alongside the selected state families. Define one TOML table per adsorbate. Use an ASE molecule name, XYZ file or SMILES with the molecular extra. "
                    "Geometry uses a local frame with +z pointing out of the slab.")
         example = '[CO]\nmolecule = "CO"\nanchor_index = 1\ncoverages_pct = [25, 50]'
+        st.markdown("**Mixed molecular search**")
+        st.caption("Set counts per species, for example [1, 2]. Zero is included automatically. "
+                   "All count combinations compete. Use zero-based anchors such as [[0], [2], [0, 2]]. "
+                   "The arrangement cap applies per composition. This is a sampled minimum-energy diagram.")
+        template = Path(__file__).resolve().parents[2] / "examples/surface_pourbaix/formic_acid.toml"
+        if template.exists():
+            with st.expander("Formic acid, formate, H and CO example"):
+                st.code(toml.dumps(toml.load(template)["surface_pourbaix"]["adsorbates"]), language="toml")
+                st.caption("Copy the desired tables below. Select clean only in the family controls for this example.")
         adsorbate_text = st.text_area("Adsorbate tables", value=toml.dumps(saved.get("adsorbates", {})),
-                                      placeholder=example, height=180)
+                                      placeholder=example, height=320)
         try:
             adsorbates = toml.loads(adsorbate_text)
+            advanced = {k:v for k,v in adsorbates.items() if isinstance(v,dict) and "counts" in v}
+            if advanced:
+                seed = st.number_input("Molecular sampling seed", min_value=0,
+                                       value=int(next(iter(advanced.values())).get("seed",42)))
+                parents = st.number_input("Additional parent combinations per composition", min_value=0, value=int(next(iter(advanced.values())).get("parent_trials",4)))
+                total = 1
+                for name, spec in advanced.items():
+                    spec["seed"] = int(seed)
+                    spec["parent_trials"] = int(parents)
+                    total *= len(set(spec["counts"])) + 1
+                st.info(f"{total-1} nonempty compositions per slab before geometry filtering.")
         except ValueError as exc:
             st.error(f"Invalid adsorbate TOML: {exc}")
             st.stop()
@@ -1436,6 +1456,16 @@ try:
             key="surface_pourbaix_result_surface",
         )
         view = grid[grid["surface_id"].astype(str) == selected].copy()
+        if "coverage_json" in view:
+            fractions = view.coverage_json.fillna("{}").map(lambda x: json.loads(x or "{}"))
+            species = sorted(set().union(*(d.keys() for d in fractions)))
+            if species:
+                with st.expander("Molecular coverage of the predicted minimum"):
+                    species_name = st.selectbox("Configured species", species)
+                    matrix = view.assign(ML=fractions.map(lambda d:d.get(species_name,0))).pivot_table(
+                        index="applied_potential_V",columns="pH",values="ML")
+                    st.plotly_chart(px.imshow(matrix,origin="lower",aspect="auto",labels={"color":"ML"}))
+                    st.caption("Counts per exposed atom for molecular search states. Other families are shown as zero.")
 
         result_tabs = st.tabs(
             [

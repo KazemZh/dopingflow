@@ -28,6 +28,10 @@ from dopingflow.surface_staged import _evaluate
 
 
 def _geometry(options, root):
+    if options.get("smiles"):
+        from dopingflow.molecular_search import conformers
+
+        return conformers(options)[0]
     if bool(options.get("xyz")) == bool(options.get("molecule")):
         raise ValueError("Specify one XYZ file or one ASE molecule name per geometry")
     atoms = (
@@ -47,19 +51,68 @@ def parse_adsorbates(entries, root):
     for name, entry in entries.items():
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", name):
             raise ValueError(f"Invalid adsorbate name {name!r}")
-        ads = _geometry(entry, root)
+        from dopingflow.molecular_search import conformers
+
+        for geometry in [entry] + (
+            [entry["reference"]] if "reference" in entry else []
+        ):
+            if sum(bool(geometry.get(k)) for k in ("smiles", "xyz", "molecule")) != 1:
+                raise ValueError("Specify exactly one of smiles, xyz or molecule")
+        frames = conformers(entry) if entry.get("smiles") else [_geometry(entry, root)]
+        ads = frames[0]
+        advanced = "counts" in entry
+        if advanced:
+            if not 0 <= entry.get("random_fraction", 0.15) <= 1:
+                raise ValueError("random_fraction must lie in [0,1]")
+            for key in ("heights_A", "rotations_deg", "tilts_deg"):
+                if key in entry and (
+                    not np.isfinite(entry[key]).all()
+                    or (key == "heights_A" and min(entry[key], default=0) <= 0)
+                ):
+                    raise ValueError(f"Invalid {key}")
+            if not entry["counts"] or any(
+                type(c) is not int or c < 1 for c in entry["counts"]
+            ):
+                raise ValueError("counts requires positive integers")
+            for group in entry.get("anchors", [[entry.get("anchor_index", 0)]]):
+                if (
+                    len(set(group)) != len(group)
+                    or len(group) not in (1, 2)
+                    or any(type(i) is not int or not 0 <= i < len(ads) for i in group)
+                ):
+                    raise ValueError("Invalid anchor group")
+            for key in ("heights_A", "rotations_deg", "tilts_deg", "anchors"):
+                if key in entry and not entry[key]:
+                    raise ValueError(f"Empty {key}")
+        elif "anchors" in entry:
+            raise ValueError("Set counts to enable molecular search")
         ref = _geometry(entry["reference"], root) if "reference" in entry else ads
         counts = Counter(ads.get_chemical_symbols())
-        counts.subtract(ref.get_chemical_symbols())
+        copies = entry.get("reference_copies", 1)
+        if type(copies) is not int:
+            raise ValueError("reference_copies must be an integer")
+        if copies < 0 or (copies != 1 and not advanced):
+            raise ValueError(
+                "reference_copies requires counts and a nonnegative integer"
+            )
+        counts.subtract(ref.get_chemical_symbols() * copies)
+        water = counts.pop("O", 0) if advanced else 0
+        counts["H"] -= 2 * water
         pairs = counts.pop("H", 0)
         if any(counts.values()):
-            raise ValueError(f"{name}: reservoir + H+/electron pairs must balance the adsorbate")
+            raise ValueError(
+                f"{name}: reservoir + H+/electron pairs must balance the adsorbate"
+            )
         anchor = entry.get("anchor_index", 0)
         if type(anchor) is not int or not 0 <= anchor < len(ads):
             raise ValueError(f"{name}: invalid zero-based anchor_index")
         sites = entry.get("site_types", ["ontop"])
         species = entry.get("binding_species", [])
-        if not isinstance(sites, list) or not sites or set(sites) - {"ontop", "bridge", "hollow"}:
+        if (
+            not isinstance(sites, list)
+            or not sites
+            or set(sites) - {"ontop", "bridge", "hollow"}
+        ):
             raise ValueError(f"{name}: invalid adsorption site_types")
         if not isinstance(species, list) or set(species) - atomic_numbers.keys():
             raise ValueError(f"{name}: invalid binding_species")
@@ -79,6 +132,9 @@ def parse_adsorbates(entries, root):
             ref_symbols=ref.get_chemical_symbols(),
             ref_positions=ref.positions.tolist(),
             pairs=pairs,
+            water=water,
+            reference_copies=copies,
+            frames=[a.positions.tolist() for a in frames],
             site_types=sites,
             binding_species=species,
             coverages_pct=coverages,
@@ -101,6 +157,8 @@ def parse_adsorbates(entries, root):
 
 def reference_mu(name, spec, cfg, calc, level):
     """One neutral reservoir molecule per adsorbate, evaluated at the requested level."""
+    if not spec.get("reference_copies", 1):
+        return 0.0
     energy = spec.get(f"reference_energy_eV_{level}")
     if energy is None:
         box = cfg["reference_box_A"]
@@ -123,7 +181,9 @@ def reference_mu(name, spec, cfg, calc, level):
             path.mkdir(parents=True, exist_ok=True)
             poscar = path / "POSCAR_for_dft"
             Poscar(ref).write_file(str(poscar))
-            energy, _, _ = dft_energy(poscar, f"reference/ads_{name}", cfg, is_reference=True)
+            energy, _, _ = dft_energy(
+                poscar, f"reference/ads_{name}", cfg, is_reference=True
+            )
     if energy is None:
         if level == "dft":
             return None
@@ -148,7 +208,14 @@ def configured_states(slab, normal, inplane, side, cfg, common):
         selection_mode=cfg["surface_site_selection"],
         layer_gap_A=cfg["surface_layer_gap_A"],
     )
+    from dopingflow.molecular_search import search
+
+    advanced = {k: v for k, v in cfg.get("adsorbates", {}).items() if "counts" in v}
+    if advanced:
+        yield from search(slab, outer, normal, inplane, cfg, common, advanced)
     for name, spec in cfg.get("adsorbates", {}).items():
+        if name in advanced:
+            continue
         allowed = set(spec["binding_species"]) or elements
         exposed = [(i, s) for i, s in outer if slab[i].specie.symbol in allowed]
         if not exposed:
@@ -159,7 +226,9 @@ def configured_states(slab, normal, inplane, side, cfg, common):
         for _, sign, coord in pool:
             sites.append((len(markers), sign))
             markers.append(
-                "He", coord + sign * normal * spec["height_A"], coords_are_cartesian=True
+                "He",
+                coord + sign * normal * spec["height_A"],
+                coords_are_cartesian=True,
             )
         # An in-plane molecular orientation can break the symmetry of its anchor site.
         axial = np.allclose(np.asarray(spec["offsets"])[:, :2], 0)
@@ -183,7 +252,9 @@ def configured_states(slab, normal, inplane, side, cfg, common):
         for i, (_, sign, point) in enumerate(pool):
             outward = sign * normal
             basis = np.array([inplane, np.cross(outward, inplane), outward])
-            pos = point + outward * spec["height_A"] + np.asarray(spec["offsets"]) @ basis
+            pos = (
+                point + outward * spec["height_A"] + np.asarray(spec["offsets"]) @ basis
+            )
             frac = slab.lattice.get_fractional_coords(pos)
             positions.append(pos)
             fractions.append(frac)
@@ -196,7 +267,8 @@ def configured_states(slab, normal, inplane, side, cfg, common):
         @lru_cache(maxsize=8192)
         def clashes(i, j):
             return distances[i, j] < spec["min_spacing_A"] or np.any(
-                slab.lattice.get_all_distances(fractions[i], fractions[j]) < molecule_limits
+                slab.lattice.get_all_distances(fractions[i], fractions[j])
+                < molecule_limits
             )
 
         for cov in realizable_coverages(len(exposed), spec["coverages_pct"]):
@@ -218,9 +290,14 @@ def configured_states(slab, normal, inplane, side, cfg, common):
                 labels = tuple(int(i in occupied) for i in range(len(pool)))
                 patterns.add(canonical_pattern(labels, perms))
             if not patterns:
-                raise ValueError(f"No admissible {name} arrangements with {count} molecules")
+                raise ValueError(
+                    f"No admissible {name} arrangements with {count} molecules"
+                )
             selected = select_diverse_patterns(
-                sorted(patterns), sites, markers, cap=cfg["max_arrangements_per_stoichiometry"]
+                sorted(patterns),
+                sites,
+                markers,
+                cap=cfg["max_arrangements_per_stoichiometry"],
             )
             for arr, pattern in enumerate(selected, 1):
                 candidate = slab.copy()
@@ -232,7 +309,9 @@ def configured_states(slab, normal, inplane, side, cfg, common):
                 )
                 for i in indices:
                     for symbol, pos in zip(spec["symbols"], positions[i]):
-                        candidate.append(symbol, pos, coords_are_cartesian=True, properties=props)
+                        candidate.append(
+                            symbol, pos, coords_are_cartesian=True, properties=props
+                        )
                 yield dict(
                     common,
                     family=f"ads:{name}",
@@ -257,26 +336,51 @@ def configured_states(slab, normal, inplane, side, cfg, common):
 
 
 def validate_molecules(parent, initial, relaxed, state, cfg):
-    spec = cfg["adsorbates"][state["adsorbate_name"]]
-    size = len(spec["symbols"])
+    names = (
+        state.get("components") or [state["adsorbate_name"]] * state["molecule_count"]
+    )
     first = len(parent)
     issues = set()
-    for start in range(first, len(relaxed), size):
+    contacts = []
+    start = first
+    for name in names:
+        size = len(cfg["adsorbates"][name]["symbols"])
         group = range(start, start + size)
         if (
             min(relaxed.get_distance(i, j) for i in group for j in range(first))
             > cfg["postprocess_surface_attachment_cutoff_A"]
         ):
             issues.add("detached")
+        contacts.append(
+            dict(
+                name=name,
+                bonds=[
+                    [i - start, j]
+                    for i in group
+                    for j in range(first)
+                    if relaxed.get_distance(i, j)
+                    <= 1.25
+                    * (
+                        covalent_radii[relaxed[i].specie.Z]
+                        + covalent_radii[relaxed[j].specie.Z]
+                    )
+                ],
+            )
+        )
+        start += size
         for i in group:
             for j in range(i + 1, len(relaxed)):
                 cutoff = 1.2 * (
-                    covalent_radii[relaxed[i].specie.Z] + covalent_radii[relaxed[j].specie.Z]
+                    covalent_radii[relaxed[i].specie.Z]
+                    + covalent_radii[relaxed[j].specie.Z]
                 )
                 bonded = j in group and initial.get_distance(i, j) <= cutoff
                 if bonded != (relaxed.get_distance(i, j) <= cutoff):
                     issues.add("changed molecular connectivity")
+    import json
+
     return dict(
+        relaxed_contacts_json=json.dumps(contacts),
         pourbaix_eligible=not issues,
         state_status="invalid" if issues else "intact",
         final_family="invalid" if issues else state["family"],

@@ -365,7 +365,7 @@ and ``site_types`` to select atop, bridge or hollow geometries. Coverage
 is molecules per eligible exposed atom. Check the dry-run state counts
 per molecule and facet. A missing binding element gives zero states there.
 
-Each state in a custom family contains one species at the requested coverage.
+Without counts, each state in a custom family contains one species at the requested coverage.
 All families compete together. The dedicated mixed H/CO family also samples
 simultaneous H and CO adsorption. Coverage and arrangement sampling alone do
 not enumerate molecular conformers, orientations or arbitrary mixed adlayers.
@@ -406,3 +406,70 @@ The shared GUI selector and TOML ``xc`` field support PBE (default), r²SCAN,
 SCAN and other compatible functionals or custom GPAW/Libxc values. The effective
 functional is included in the DFT cache identity. See :doc:`../gpaw_functionals`
 for exact names, limitations and installation requirements.
+
+Mixed molecular search on Pd
+----------------------------
+
+Install the optional SMILES reader with pip install -e ".[molecular]".
+Copy examples/surface_pourbaix/formic_acid.toml beside a prepared slab.vasp.
+Check frozen layers, vacuum, facet and calculator. In Surface Pourbaix open
+User-defined adsorbates and copy the example tables. Select only clean
+among built-in families to avoid duplicating H or CO. Alternatively run::
+
+    dopingflow surface-pourbaix -c formic_acid.toml --dry-run
+    dopingflow surface-pourbaix -c formic_acid.toml
+
+Search controls
+~~~~~~~~~~~~~~~
+
+* counts = [1, 2] opts a species into mixed search. Counts are molecules
+  per periodic slab. Zero is implicit. The example attempts 23 nonempty
+  compositions. Legacy percentage tables and built-in families compete
+  separately.
+* Use ASE, XYZ or SMILES. RDKit embeds up to 20 conformers by default
+  (setting conformers), using ETKDGv3, RMS pruning and MMFF when available.
+  SMILES indices follow input order with added hydrogens appended. Formal
+  charge describes geometry only. No automatic slab charging is performed.
+* anchors = [[0], [2], [0, 2]] samples either oxygen or both in the example.
+  Single anchors use outward alignment, tilts_deg, rotations_deg and a
+  random_fraction of arbitrary rotations. Pairs match periodic distances
+  within pair_tolerance_A (default 0.85), then tilt around the pair axis.
+  heights_A samples distances above the site or pair midpoint. Enable
+  relaxation. Legacy rotation_deg applies only to fixed placement.
+* The raw trial cap limits attempts per composition. The arrangement cap
+  limits distinct accepted starting coordinates. Check missing compositions.
+  There is no symmetry or relaxed-minimum deduplication in mixed search.
+* The first counts table sets seed (42) and parent_trials (4) globally.
+  After screening, additional candidates combine favorable relaxed prefixes
+  with single adsorbates in table order. Include count one for each species.
+  Dry runs exclude these energy-dependent trials. Set parent_trials to zero
+  to disable them.
+* In surface_state_summary.csv inspect poses_json, inherited parent poses,
+  parents_json and relaxed_contacts_json. Contacts are approximate molecular
+  and slab atom index pairs based on covalent radii. Detached or connectivity
+  changing states are excluded. Specify fragments explicitly as for formate
+  and H. coverage_json and GUI maps report molecules per exposed atom on
+  selected faces for the sampled minimum.
+
+Reservoir accounting
+~~~~~~~~~~~~~~~~~~~~
+
+Subtract reference_copies times each neutral reference (default one).
+Balance residual oxygen with water and residual hydrogen with CHE pairs.
+Negative coefficients release species. CO from formic acid releases one
+water. Formate releases one CHE pair. Formate plus H has zero net pairs.
+Set reference_copies = 0 for H, OH, O or water referenced solely to water
+and CHE. The CSV molecular potential is averaged per adsorbate and multiplied
+by total count in the grid. Water and CHE terms are applied separately.
+
+Use identical activities, corrections and level-specific energies wherever
+the same reservoir appears. The example uses isolated molecular references.
+Supply calibrated aqueous corrections before interpreting boundaries.
+Mutual reservoir equilibrium and solution speciation are not enforced.
+
+Compare larger cells, independent seeds, water arrangements and DFT
+refinements. The example does not establish model accuracy for Pd.
+Automatic reaction discovery, constant potential charging, configurational
+ensembles, hydride and oxide phase competition and kinetics are outside
+this example. Related methods include DockOnSurf (10.1021/acs.jcim.1c00256)
+and AdsorbML (10.1038/s41524-023-01121-5).

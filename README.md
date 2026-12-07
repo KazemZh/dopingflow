@@ -1231,3 +1231,12 @@ require compatible Libxc/PAW setups and may have property/mode limitations.
 No silent fallback to PBE is performed. See
 [the functional guide](docs/source/gpaw_functionals.rst) and
 [GPAW XC documentation](https://gpaw.readthedocs.io/documentation/xc/functionals.html).
+
+### Mixed molecular adsorption and surface Pourbaix diagrams
+
+Install `pip install -e ".[molecular]"` for optional SMILES conformers.
+The [Pd formic acid example](examples/surface_pourbaix/formic_acid.toml)
+samples single and paired anchors, mixed counts and relaxed parent combinations.
+Open **Surface Pourbaix → User-defined adsorbates** or use the CLI.
+See the [method and reservoir conventions](docs/source/methods/surface_pourbaix.rst)
+before interpreting the sampled minimum-energy coverage maps.
