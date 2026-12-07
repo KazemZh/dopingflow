@@ -35,7 +35,7 @@ def _geometry(options, root):
     if bool(options.get("xyz")) == bool(options.get("molecule")):
         raise ValueError("Specify one XYZ file or one ASE molecule name per geometry")
     atoms = (
-        read(root / options["xyz"], format="xyz")
+        read(root / options["xyz"], format="xyz", index=0 if options.get("ensemble") else -1)
         if options.get("xyz")
         else molecule(options["molecule"])
     )
@@ -58,7 +58,13 @@ def parse_adsorbates(entries, root):
         ):
             if sum(bool(geometry.get(k)) for k in ("smiles", "xyz", "molecule")) != 1:
                 raise ValueError("Specify exactly one of smiles, xyz or molecule")
-        frames = conformers(entry) if entry.get("smiles") else [_geometry(entry, root)]
+        if entry.get("ensemble"):
+            from dopingflow.conformer_preparation import check_frames
+            if not entry.get("xyz") or "counts" not in entry:
+                raise ValueError("An ensemble requires xyz and counts")
+            frames = check_frames(read(root / entry["xyz"], index=":", format="xyz"))
+        else:
+            frames = conformers(entry) if entry.get("smiles") else [_geometry(entry, root)]
         ads = frames[0]
         advanced = "counts" in entry
         if advanced:

@@ -44,14 +44,15 @@ def align(a, b):
     return Rotation.align_vectors([b / np.linalg.norm(b)], [a / np.linalg.norm(a)])[0]
 
 
-def pose(slab, pool, spec, rng, normal, tangent):
+def pose(slab, pool, spec, rng, normal, tangent, frame=None):
     i = int(rng.integers(len(pool)))
     kind, sign, point = pool[i]
     n = sign * normal
     anchors = spec.get("anchors", [[spec["anchor_index"]]])
     group = anchors[int(rng.integers(len(anchors)))]
     frames = spec["frames"]
-    frame = int(rng.integers(len(frames)))
+    if frame is None:
+        frame = int(rng.integers(len(frames)))
     xyz = np.asarray(frames[frame])
     center = xyz[group].mean(axis=0)
     xyz = xyz - center
@@ -123,6 +124,8 @@ def search(slab, outer, normal, tangent, cfg, common, specs):
             continue
         label = "+".join(f"{k}-{v}" for k, v in Counter(names).items())
         seen = set()
+        ensemble = len(names) == 1 and specs[names[0]].get("ensemble")
+        pending = list(range(len(specs[names[0]]["frames"]))) if ensemble else []
         for trial in range(budget):
             candidate = slab.copy()
             poses = []
@@ -130,7 +133,13 @@ def search(slab, outer, normal, tangent, cfg, common, specs):
             centers = []
             for name in names:
                 spec = specs[name]
-                result = pose(slab, pools[name], spec, rng, normal, tangent)
+                # Rotate through unseen conformers first. Periodic random trials
+                # allow feasible poses even if one geometry never fits.
+                frame = None
+                if pending and (trial < len(spec["frames"]) or trial % 5 != 4):
+                    frame = pending.pop(0)
+                    pending.append(frame)
+                result = pose(slab, pools[name], spec, rng, normal, tangent, frame)
                 if result is None:
                     break
                 xyz, info = result
@@ -164,6 +173,8 @@ def search(slab, outer, normal, tangent, cfg, common, specs):
                 if key in seen:
                     continue
                 seen.add(key)
+                if poses[0]["frame"] in pending:
+                    pending.remove(poses[0]["frame"])
                 symbols = sum((specs[k]["symbols"] for k in names), [])
                 yield dict(
                     common,
@@ -189,6 +200,10 @@ def search(slab, outer, normal, tangent, cfg, common, specs):
                 )
                 if len(seen) >= cap:
                     break
+        if pending:
+            warnings.warn(
+                f"{label} has unsampled conformers {pending}. Check placement settings and increase budgets."
+            )
         if not seen:
             warnings.warn(f"No accepted placements for {label} in {budget} trials")
 

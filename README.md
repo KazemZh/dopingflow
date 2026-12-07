@@ -1237,6 +1237,6 @@ No silent fallback to PBE is performed. See
 Install `pip install -e ".[molecular]"` for optional SMILES conformers.
 The [Pd formic acid example](examples/surface_pourbaix/formic_acid.toml)
 samples single and paired anchors, mixed counts and relaxed parent combinations.
-Open **Surface Pourbaix → User-defined adsorbates** or use the CLI.
+Open **Molecule Preparation** to upload XYZ, MOL or SDF, or enter SMILES. Rank isolated conformers with MMFF94 or UFF, inspect numbered atoms in 3D, then save selected geometries and binding modes for **Surface Pourbaix**.
 See the [method and reservoir conventions](docs/source/methods/surface_pourbaix.rst)
 before interpreting the sampled minimum-energy coverage maps.

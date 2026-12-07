@@ -413,7 +413,7 @@ Mixed molecular search on Pd
 Install the optional SMILES reader with pip install -e ".[molecular]".
 Copy examples/surface_pourbaix/formic_acid.toml beside a prepared slab.vasp.
 Check frozen layers, vacuum, facet and calculator. In Surface Pourbaix open
-User-defined adsorbates and copy the example tables. Select only clean
+Advanced molecular settings and raw TOML to edit the example tables. Select only clean
 among built-in families to avoid duplicating H or CO. Alternatively run::
 
     dopingflow surface-pourbaix -c formic_acid.toml --dry-run
@@ -473,3 +473,45 @@ Automatic reaction discovery, constant potential charging, configurational
 ensembles, hydride and oxide phase competition and kinetics are outside
 this example. Related methods include DockOnSurf (10.1021/acs.jcim.1c00256)
 and AdsorbML (10.1038/s41524-023-01121-5).
+
+Prepare conformers before choosing a slab
+------------------------------------------
+
+Open **Molecule Preparation** in the sidebar. Use the same project root
+as Surface Pourbaix. Install the molecular extra for RDKit. Each save
+updates one species in input.toml and rewrites its TOML formatting.
+Keep a copy if comments matter.
+
+1. Enter SMILES such as O=CO, upload XYZ/MOL/SDF, or enter a file path.
+   Keep coordinates preserves all XYZ frames or the first 3D MOL/SDF
+   record. Include explicit hydrogens. Use this route for externally
+   optimized geometries. No energy ranking is inferred from file order.
+2. For a new search, choose MMFF94 or UFF. RDKit generates ETKDGv3
+   geometries, including extra acidic O-H torsion seeds. Regeneration
+   takes connectivity from the first record. XYZ bond inference needs
+   the molecular charge. Prefer MOL or SMILES for ambiguous bonding.
+3. Adjust attempts, seed, energy window, maximum retained and RMSD.
+   Only converged force-field minima enter the ranking. RMSD includes
+   hydrogen by default so acid orientations remain distinguishable.
+   Energies are relative to the best sampled isolated geometry in eV.
+   Keep several plausible structures and compare independent seeds.
+4. Inspect numbered atoms in 3D and select conformers. For O=CO try
+   O0 and O2 individually and together. Set molecule counts, sites,
+   heights and angles. For formate choose neutral formic acid as the
+   reference. For atomic H choose water and CHE only.
+5. Save each species, then reopen **Surface Pourbaix**. Review built-in
+   families, slab, sampling budgets, calculator and reservoirs. Run a
+   dry run before relaxation. The advanced editor remains available.
+
+The project stores a multi-frame XYZ and a preparation JSON under
+molecular_conformers. Copy these directories with input.toml to a cluster.
+The CLI reads all frames when ensemble is true. Keep atom ordering identical.
+The first selected frame supplies the default reference geometry. Its
+energy is evaluated by the workflow calculator. Force-field screening
+energies never enter CHE. Single-molecule sampling prioritizes unseen
+frames and warns about missed ones. Mixed arrangements remain sampled.
+Check poses_json and increase the arrangement cap when needed.
+
+This implementation uses RDKit and DopingFlow placement and relaxation.
+DockOnSurf and AdsorbML are methodological references. Neither package
+is invoked. A sampled minimum carries no guarantee of global optimality.

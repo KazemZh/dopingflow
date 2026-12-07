@@ -46,8 +46,10 @@ st.caption(
 )
 
 project_root = Path(
-    st.sidebar.text_input("Project root", value=str(Path.cwd()), key="surface_pourbaix_project_root")
+    st.sidebar.text_input("Project root", value=st.session_state.get("molecular_root",str(Path.cwd())), key="surface_pourbaix_project_root")
 ).expanduser().resolve()
+st.session_state.molecular_root = str(project_root)
+st.page_link("pages/9_Molecule_Preparation.py",label="Prepare molecules and select conformers")
 config_path = project_root / "input.toml"
 if not config_path.exists():
     st.error(f"No input.toml found at {config_path}")
@@ -735,21 +737,17 @@ with st.expander("Configuration & run controls", expanded=True):
         help="The clean slab is always included as the reference.",
     )]
 
-    with st.expander("User-defined adsorbates", expanded=bool(saved.get("adsorbates"))):
-        st.caption("Configured molecules compete alongside the selected state families. Define one TOML table per adsorbate. Use an ASE molecule name, XYZ file or SMILES with the molecular extra. "
-                   "Geometry uses a local frame with +z pointing out of the slab.")
-        example = '[CO]\nmolecule = "CO"\nanchor_index = 1\ncoverages_pct = [25, 50]'
-        st.markdown("**Mixed molecular search**")
-        st.caption("Set counts per species, for example [1, 2]. Zero is included automatically. "
-                   "All count combinations compete. Use zero-based anchors such as [[0], [2], [0, 2]]. "
-                   "The arrangement cap applies per composition. This is a sampled minimum-energy diagram.")
-        template = Path(__file__).resolve().parents[2] / "examples/surface_pourbaix/formic_acid.toml"
-        if template.exists():
-            with st.expander("Formic acid, formate, H and CO example"):
-                st.code(toml.dumps(toml.load(template)["surface_pourbaix"]["adsorbates"]), language="toml")
-                st.caption("Copy the desired tables below. Select clean only in the family controls for this example.")
+    st.markdown("**Prepared molecules**")
+    molecules = saved.get("adsorbates", {})
+    if molecules:
+        st.dataframe([dict(species=k, geometry=v.get("xyz") or v.get("smiles") or v.get("molecule"),
+                           counts=str(v.get("counts","percentage mode")),anchors=str(v.get("anchors",v.get("anchor_index",0))))
+                      for k,v in molecules.items()],hide_index=True)
+    else:
+        st.caption("Use Molecule Preparation to add molecular species. For a molecular-only search leave built-in families unselected.")
+    with st.expander("Advanced molecular settings and raw TOML"):
         adsorbate_text = st.text_area("Adsorbate tables", value=toml.dumps(saved.get("adsorbates", {})),
-                                      placeholder=example, height=320)
+                                      height=320)
         try:
             adsorbates = toml.loads(adsorbate_text)
             advanced = {k:v for k,v in adsorbates.items() if isinstance(v,dict) and "counts" in v}
@@ -888,7 +886,8 @@ with st.expander("Configuration & run controls", expanded=True):
             "are sampled rather than choosing one arbitrarily."
         )
 
-    st.markdown("**Coverage grid (% of all eligible sites on the chosen side(s))**")
+    if set(families)-{"clean"}:
+        st.markdown("**Coverage grid (% of all eligible sites on the chosen side(s))**")
     coverage_settings = {}
     metal_settings = {}
     if set(families) & {"H", "CO", "mixed-H-CO"}:
@@ -998,7 +997,7 @@ with st.expander("Configuration & run controls", expanded=True):
             step=1000,
         )
 
-    with st.expander("Post-relaxation chemistry validation", expanded=True):
+    with st.expander("Post-relaxation chemistry validation", expanded=False):
         st.caption(
             "The final relaxed geometry, not the generated starting label, determines "
             "whether a state enters the Pourbaix diagram. Detached O2/H2O and fragmented "

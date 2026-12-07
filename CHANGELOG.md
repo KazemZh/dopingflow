@@ -1,5 +1,6 @@
 # Changelog
 
+- Added Molecule Preparation with structure uploads, isolated conformer ranking, interactive selection and multi-frame transfer to Surface Pourbaix.
 - Surface Pourbaix supports optional SMILES conformers, paired anchors, mixed molecular counts, relaxed parent combinations and GUI coverage maps.
 - Reference construction now relaxes configured metal and oxide phase-diagram
   entries in either formation-reference mode and incrementally reuses entries

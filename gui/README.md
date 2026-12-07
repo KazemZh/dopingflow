@@ -444,3 +444,7 @@ The MLIP Benchmarking selected-model list includes numbered rows and move-up/dow
 ## GPAW functional selection
 
 Use the shared **XC functional** dropdown in MLIP Benchmarking, DFT oxidation (automatic/electronic), Electronic Conductivity and Surface Pourbaix optional DFT refinement. PBE remains the default. Select r²SCAN, SCAN or another supported preset, or enter a custom GPAW/Libxc string or JSON dictionary. The selection is saved as `xc`. Imported benchmark reference labels are not changed; verify their settings before hybrid calculations. See [the GPAW functional guide](../docs/source/gpaw_functionals.rst) for requirements and cache behavior.
+
+## Molecule Preparation
+
+Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then reopen Surface Pourbaix. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
