@@ -190,3 +190,51 @@ def test_directory_json_provenance(tmp_path):
     assert row["model"] == "mh-1"
     assert row["task"] == "matpes_r2scan"
     assert row["structure_sha256"] == "original-hash"
+
+
+def test_auto_calibration_mixed_chemistry_isolates_missing_coverage(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from dopingflow import correction_batch_auto as auto
+    from pymatgen.core import Lattice, Structure
+
+    ceria = Structure(Lattice.cubic(5), ["Ce", "O", "O"], [[0,0,0],[.25,.25,.25],[.75,.75,.75]])
+    titania = Structure(Lattice.cubic(5), ["Ti", "O", "O"], [[0,0,0],[.25,.25,.25],[.75,.75,.75]])
+    ref = {"host": {"name": "CeO2"}, "references": {"Ce2O3": {}}}
+    targets = {"ceria": (ceria, -20, None), "titania": (titania, -20, None)}
+    rows = {key: {} for key in targets}
+    calls = []
+
+    def fit_scope(raw, root, ref, signature, family, elements, states=()):
+        calls.append((family, elements, states))
+        if family != "cce":
+            raise ValueError("Insufficient independent oxide formulas")
+        if "Ti" in elements:
+            raise ValueError("Missing Ti4+ reference")
+        return {"cce": (SimpleNamespace(fit_id="ceria"), {"fit_id": "ceria"})}
+
+    monkeypatch.setattr(auto, "fit_scope", fit_scope)
+    selected, info, decorated = auto.prepare_automatic_models(
+        {}, tmp_path, ref, {}, ("m0", "m1", "cce"), targets, rows)
+    assert selected["ceria", "cce"].fit_id == "ceria"
+    assert ("titania", "cce") not in selected
+    assert "Missing Ti4+" in rows["titania"]["cce_calibration_error"]
+    assert rows["ceria"]["cce_required_states"] == "Ce4+"
+    assert "error" in info["m0"] and "error" in info["m1"]
+    assert len(calls) == 3
+
+
+def test_auto_cce_formal_state_detection(tmp_path):
+    import json
+    from dopingflow.correction_batch_auto import infer_target_states
+    from pymatgen.core import Lattice, Structure
+
+    structure = Structure(Lattice.cubic(5), ["Ce", "Ce", "O", "O", "O"],
+                          [[0,0,0],[.5,.5,.5],[.25,.25,.25],[.75,.75,.75],[.5,0,0]])
+    labels = tmp_path / "states.json"
+    labels.write_text(json.dumps([3,3,-2,-2,-2]))
+    decorated, states = infer_target_states(structure, labels, {})
+    assert states == ("Ce3+",)
+    assert decorated[0].specie.oxi_state == 3
+    labels.write_text(json.dumps([4,3,-2,-2,-2]))
+    with pytest.raises(ValueError, match="charge-neutral"):
+        infer_target_states(structure, labels, {})

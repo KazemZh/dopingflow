@@ -25,22 +25,7 @@ if not config.is_file():
     st.stop()
 raw = toml.load(str(config))
 batch = dict(raw.get("energy_correction_batch", {}))
-st.subheader("1. Calibration")
-st.write("Fit each family with the existing Energy correction settings and the same reference cache. Successful fits are archived automatically. M0/M1 retain their calibration coverage checks.")
-fit_config = root / st.text_input("Calibration TOML (same project directory)", config.name)
-if st.button("Fit / archive configured family"):
-    try:
-        if fit_config.resolve().parent != root:
-            raise ValueError("Calibration TOML must be in the project root")
-        with st.spinner("Fitting or reusing the configured correction model"):
-            fitted = run_corrections_fit_from_toml(fit_config)
-        if fitted is None:
-            st.warning("Energy correction is disabled in this calibration TOML.")
-        else:
-            st.success(f"Fitted and archived: {fitted}")
-    except Exception as exc:
-        st.error(str(exc))
-st.subheader("2. Import and apply")
+st.subheader("1. Import structures and model")
 mode = st.radio("Input source", ["Structures directory", "CSV manifest (advanced)"],
                 index=0, horizontal=True)
 entries = []
@@ -131,24 +116,50 @@ confirmed = st.checkbox(
 methods = st.multiselect("Correction methods", ["m0", "m1", "cce"],
                          default=batch.get("methods", ["m0", "m1", "cce"]),
                          format_func=str.upper)
+st.subheader("2. Calibration and corrections")
+auto = st.checkbox("Automatically identify references and fit correction models", value=bool(batch.get("auto_calibrate", True)))
+source = choose("Experimental formation enthalpies", ["kingsbury", "kingsbury+custom", "custom"], batch.get("experimental_source", raw.get("energy_correction", {}).get("experimental_source", "kingsbury")), "batch_experimental_source", format_func=lambda v: {"kingsbury":"Kingsbury database", "kingsbury+custom":"Kingsbury + custom experimental data", "custom":"Custom experimental data only"}[v])
+experimental_data = ""
+if source != "kingsbury":
+    experimental_data = st.text_input("Experimental enthalpies CSV", batch.get("experimental_data", raw.get("energy_correction", {}).get("experimental_data", "")))
+    st.download_button("Download experimental data template", "formula,formation_enthalpy,uncertainty,units,phase,temperature,source\n", "experimental_enthalpies.csv", "text/csv")
+st.caption("Automatic calibration reuses phase-matched Reference Build energies by default. Missing coverage is reported without recalculating targets.")
 ids = [str(row["structure_id"]) for row in entries if row.get("structure_id") and not row.get("import_error")]
 parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
                 batch.get("parent_id", ""), "batch_parent",
                 format_func=lambda v: v or "None — formation enthalpies only")
 with st.expander("Advanced settings"):
+    if auto:
+        batch["composition_calibration_selection"] = choose("M0/M1 calibration structures", ["references", "directory", "manifest", "phase_resolved"], batch.get("composition_calibration_selection", "references"), "batch_comp_calibration")
+        batch["cce_calibration_selection"] = choose("CCE calibration structures", ["references", "directory", "manifest", "phase_resolved"], batch.get("cce_calibration_selection", "references"), "batch_cce_calibration")
+        st.caption("Non-reference modes can evaluate new calibration structures; phase_resolved can access online structure databases. Existing calibration paths are taken from the Energy correction configuration.")
+    else:
+        fit_config = root / st.text_input("Calibration TOML (same project directory)", config.name)
+        if st.button("Fit / archive configured family"):
+            try:
+                if fit_config.resolve().parent != root:
+                    raise ValueError("Calibration TOML must be in the project root")
+                fitted = run_corrections_fit_from_toml(fit_config)
+                if fitted:
+                    st.success(f"Fitted model: {fitted}")
+                else:
+                    st.warning("Energy correction disabled")
+            except Exception as exc:
+                st.error(str(exc))
     delta_mu = st.number_input("Physical oxygen chemical potential shift (eV/O)", value=float(batch.get("delta_mu_O_eV", 0.0)), format="%.6f")
     outdir = st.text_input("Results directory", batch.get("output_dir", "energy_correction_batch"))
     paths = dict(batch.get("model_paths", {}))
     for method in methods:
         paths[method] = st.text_input(f"{method.upper()} parameter JSON (optional)", paths.get(method, ""))
     batch["model_paths"] = paths
-batch.update(methods=methods, provenance=prov, parent_id=parent, delta_mu_O_eV=delta_mu,
+batch.update(auto_calibrate=auto, experimental_source=source, experimental_data=experimental_data,
+             methods=methods, provenance=prov, parent_id=parent, delta_mu_O_eV=delta_mu,
              output_dir=outdir, allow_unverified_energy_binding=confirmed)
 raw["energy_correction_batch"] = batch
 st.download_button("Download updated TOML", toml.dumps(raw), "input_energy_correction.toml", "text/plain", disabled=not confirmed or not matches)
-if st.button("Apply selected corrections", type="primary", disabled=not methods or not matches or not confirmed or bool(source_error) or not ids):
+if st.button("RUN — calibrate and apply" if auto else "Apply selected corrections", type="primary", disabled=not methods or not matches or not confirmed or bool(source_error) or not ids or (auto and source != "kingsbury" and not experimental_data)):
     try:
-        with st.spinner("Applying fitted corrections to stored energies"):
+        with st.spinner("Calibrating and applying selected corrections" if auto else "Applying fitted corrections to stored energies"):
             result = run_corrections_apply(raw, root)
         st.success(f"Results written to {result}")
     except Exception as exc:
@@ -165,6 +176,13 @@ if csv_path.is_file():
         for family, item in json.loads(report.read_text())["models"].items():
             if "error" in item:
                 st.warning(f"{family.upper()}: {item['error']}")
+            elif item.get("calibration_formulas"):
+                st.success(f"{family.upper()}: {', '.join(item['calibration_formulas'])}")
+            for scope, detail in item.get("scopes", {}).items():
+                if "error" in detail:
+                    st.warning(f"{family.upper()} {scope}: {detail['error']}")
+                else:
+                    st.success(f"{family.upper()} {scope}: {detail.get('fit_id')} — {', '.join(detail.get('calibration_formulas', []))}")
     for title, suffix, raw_col in (
         ("Formation enthalpy (eV/atom)", "formation_eV_per_atom", "formation_raw_eV_per_atom"),
         ("Vacancy formation energy (eV/supercell)", "vacancy_eV", "vacancy_raw_eV"),

@@ -124,3 +124,50 @@ oxygen correction. No configurational entropy or pressure conversion is done
 in this batch mode. Missing or invalid methods and structures have explicit
 status/error fields; other rows continue. The GUI displays comparison plots
 and exports the same CSV and JSON.
+
+
+Automatic calibration and application
+-------------------------------------
+
+The GUI enables automatic calibration by default. Select the input directory,
+calculator, correction families and experimental source, confirm the imported
+energy provenance and press RUN. For existing CLI configurations, explicitly
+opt in::
+
+    [energy_correction_batch]
+    structures_dir = "external_structures"
+    auto_calibrate = true
+    methods = ["m0", "m1", "cce"]
+    experimental_source = "kingsbury"
+    composition_calibration_selection = "references"
+    cce_calibration_selection = "references"
+
+For custom measurements use experimental_source = "custom" or
+"kingsbury+custom" and experimental_data = "experimental_enthalpies.csv".
+The CSV requires formula, formation_enthalpy, uncertainty, units, phase,
+temperature and source. Experimental phases must match the reference crystal;
+generic phase names do not prove phase identity.
+
+The default mode reuses phase-matched Reference Build energies for ordinary
+binary oxides. M0/M1 retain the eight-formula minimum and additional validated
+cation coverage for M1. CCE identifies formal site oxidation states from
+explicit site labels or the existing charge-balance/bond-valence logic,
+then groups targets by their cation chemistry and fits all required states.
+If a combined CCE fit fails, individually supported state sets are tried.
+If site assignment is ambiguous or unsuccessful, supply the matching
+.oxidation_states.json file; no localization of vacancy electrons is assumed.
+In vacancy reactions the parent and defect must use exactly the same fit.
+
+The fit engine keeps automatic fits and calibration reports in separate
+automatic_batch cache directories. The original active model is untouched.
+Existing fitting cache checks determine reuse; changed experimental inputs
+trigger revalidation. By default no new target or reference relaxation is
+requested. Advanced calibration selections (directory, manifest,
+phase_resolved) can evaluate new calibration structures, with the original
+validation rules. These require the corresponding existing calibration
+configuration and may access online structure providers. Explicit parameter
+files override automatic calibration for the corresponding family.
+
+Missing calibration coverage or unresolved site labels is reported in the
+CSV/JSON and GUI instead of generating an unsupported correction. M1 results
+are unavailable for targets whose cations lack validated fitted terms.
