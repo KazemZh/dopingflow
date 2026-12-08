@@ -547,3 +547,32 @@ def test_optional_energy_metric_recommendation_requires_coverage():
     assert recommend([row],25,None,"cpu","formation_energy_mae") is None
     row["formation_count"]=2
     assert recommend([row],25,None,"cpu","formation_energy_mae") == row
+
+
+
+def test_gui_optional_energy_metrics_saved(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    monkeypatch.chdir(tmp_path)
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    assert not app.exception
+    next(w for w in app.multiselect if w.label == "Additional energy metrics").set_value(
+        ["aligned","formation","atomization","cohesive","vacancy","adsorption"]).run()
+    assert not app.exception
+    for label, value in [
+        ("Separate alignment calibration structures (file or directory)","calibration"),
+        ("Elemental reference structures (file or directory)","elements"),
+        ("Isolated atom reference structures (file or directory)","atoms"),
+        ("Balanced reaction CSV","reactions.csv")]:
+        next(w for w in app.text_input if w.label == label).set_value(value).run()
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    settings = toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["energy_metrics"]
+    assert settings["atomic_references"] == "atoms"
+    assert settings["elemental_references"] == "elements"
+    assert settings["reaction_manifest"] == "reactions.csv"
+    assert "atomization" in settings["enabled"]

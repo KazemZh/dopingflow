@@ -43,8 +43,12 @@ def figures(output):
         if not data.empty:
             kind = metric.replace("_energy_mae", "")
             hover = [c for c in (kind+"_count", kind+"_expected") if c in data]
+            data = data.copy()
+            if len(hover) == 2:
+                data["metric_coverage"] = data[hover[0]].astype(int).astype(str) + "/" + data[hover[1]].astype(int).astype(str)
             result[metric] = px.bar(data, x="name", y=metric, color="device", barmode="group",
-                                    title=f"{label} MAE ({unit})", hover_data=hover)
+                                    title=f"{label} MAE ({unit})", hover_data=hover,
+                                    text="metric_coverage" if "metric_coverage" in data else None)
     def parity(data, x, y, title):
         data = data.dropna(subset=[x, y])
         if data.empty:

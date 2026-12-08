@@ -32,6 +32,8 @@ def add_auxiliary(config, root, records, references):
     enabled = set(options.get("enabled", []))
     if enabled - set(OPTIONAL):
         raise ValueError("Unknown optional energy metrics: " + str(sorted(enabled - set(OPTIONAL))))
+    if not enabled:
+        return records, references
     mode = config.get("dft", {}).get("mode", "import")
     external = {}
     external_path = config.get("dft", {}).get("reference_file")
@@ -165,7 +167,10 @@ def energy_analysis(dataset, refs, pred, config, reactions):
         inventory = _references(dataset, role)
         missing = sorted({z for r in regular for z in _counts(r)} - set(inventory))
         unavailable = sorted(z for z, (sid, _) in inventory.items() if not (_valid(refs,sid) and _valid(pred,sid)))
-        diagnostics[role] = dict(missing_atomic_numbers=missing, unavailable_atomic_numbers=unavailable)
+        from ase.data import chemical_symbols
+        diagnostics[role] = dict(missing_atomic_numbers=missing, unavailable_atomic_numbers=unavailable,
+                                 missing_elements=[chemical_symbols[z] for z in missing],
+                                 unavailable_elements=[chemical_symbols[z] for z in unavailable])
         for r in regular:
             sid, counts = r["id"], _counts(r)
             if not (_valid(refs,sid) and _valid(pred,sid)) or not set(counts) <= set(inventory):
