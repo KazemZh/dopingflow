@@ -238,3 +238,64 @@ def test_auto_cce_formal_state_detection(tmp_path):
     labels.write_text(json.dumps([4,3,-2,-2,-2]))
     with pytest.raises(ValueError, match="charge-neutral"):
         infer_target_states(structure, labels, {})
+
+
+def test_missing_energy_spc_only_and_cache(tmp_path, monkeypatch):
+    import json
+    from ase.calculators.calculator import Calculator, all_changes
+    from dopingflow import correction_batch as batch
+    from dopingflow import correction_batch_spc as spc_module
+    from dopingflow.corrections import CorrectionModel
+
+    structure = Structure.from_spacegroup("Fm-3m", Lattice.cubic(5.41),
+                                          ["Ce", "O"], [[0,0,0],[.25,.25,.25]])
+    directory = tmp_path / "external"
+    directory.mkdir()
+    for name in ("supplied", "missing", "invalid"):
+        structure.to(filename=str(directory / f"{name}.vasp"), fmt="poscar")
+    (directory / "supplied.energy").write_text("-90")
+    (directory / "invalid.energy").write_text("bad")
+    ref = tmp_path / batch.REFERENCE_FILE
+    ref.parent.mkdir()
+    ref.write_text(json.dumps({"references": {"Ce": {"E_per_atom_eV": -4},
+                                               "O2": {"E_per_molecule_eV": -10}}}))
+    signature = {"backend": "mace", "model": "mh-1", "task": "matpes_r2scan",
+                 "backend_package": "mace-torch", "backend_package_version": "test"}
+    monkeypatch.setattr(batch, "validate_reference_energy_provenance", lambda ref: None)
+    monkeypatch.setattr(batch, "backend_signature_from_reference", lambda ref, **kwargs: signature)
+    monkeypatch.setattr(batch, "_load_batch_model", lambda *a: (_ for _ in ()).throw(ValueError("no fit")))
+    monkeypatch.setattr(spc_module, "backend_runtime_provenance",
+                        lambda *a, **k: {"backend_package": "mace-torch", "backend_package_version": "test"})
+    calls = []
+    class FakeCalculator(Calculator):
+        implemented_properties = ["energy"]
+        def calculate(self, atoms=None, properties=("energy",), system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            calls.append(atoms.positions.copy())
+            self.results["energy"] = -100.
+    monkeypatch.setattr(spc_module.ReferenceSinglePoints, "_build", lambda self: FakeCalculator())
+    cfg = {"energy_correction_batch": {"structures_dir": "external",
+           "methods": ["m0"], "provenance": signature,
+           "allow_unverified_energy_binding": True, "calculate_missing_energies": True}}
+    for repeat in (False, True):
+        output = batch.run_corrections_apply(cfg, tmp_path)
+        rows = {r["structure_id"]: r for r in json.loads(output.with_suffix(".json").read_text())["rows"]}
+        assert rows["supplied"]["energy_raw_eV"] == -90
+        assert rows["supplied"]["energy_origin"] == "imported"
+        assert rows["missing"]["energy_raw_eV"] == -100
+        assert rows["missing"]["energy_origin"] == "single_point"
+        assert rows["missing"]["spc_reused"] is repeat
+        assert rows["invalid"]["status"] == "error"
+        assert len(calls) == 1
+    assert not (directory / "missing.energy").exists()
+
+
+def test_spc_rejects_runtime_version_mismatch(tmp_path, monkeypatch):
+    from dopingflow import correction_batch_spc as spc
+    signature = {"backend": "mace", "model": "mh-1", "backend_package": "mace-torch",
+                 "backend_package_version": "reference-version"}
+    monkeypatch.setattr(spc, "backend_runtime_provenance", lambda *a, **k: {
+        "backend_package": "mace-torch", "backend_package_version": "other-version"})
+    calc = spc.ReferenceSinglePoints(tmp_path, tmp_path, signature, {})
+    with pytest.raises(ValueError, match="backend_package_version mismatch"):
+        calc._runtime()

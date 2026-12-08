@@ -171,3 +171,33 @@ files override automatic calibration for the corresponding family.
 Missing calibration coverage or unresolved site labels is reported in the
 CSV/JSON and GUI instead of generating an unsupported correction. M1 results
 are unavailable for targets whose cations lack validated fitted terms.
+
+
+Optional missing-energy single points
+-------------------------------------
+
+The Energy Correction page has an always-visible experimental source radio
+selector (Kingsbury, Kingsbury plus user experimental data, or user data only).
+Enable "Calculate missing energies (single-point calculation / SPC)" when
+some structures have no energy file. Existing supplied energies, including
+embedded ASE energies, are not recalculated. Invalid or contradictory supplied
+energies remain errors rather than silently triggering SPC.
+
+SPC uses the reference cache backend, model and head, and requires the current
+backend package version and any recorded local checkpoint hash to match.
+The atomic positions and lattice are unchanged. CPU/GPU and CPU thread count
+can be selected in Advanced settings. Results are saved in the output
+spc_cache directory, keyed by input file hash, frame, reference identity and
+execution settings; unchanged SPCs are reused. The output table records the
+energy origin and cache information. No input structure or energy file is
+overwritten. For named pretrained aliases without a recorded checkpoint
+hash, compatibility is limited to the recorded alias, head and package version.
+
+CLI settings in [energy_correction_batch]::
+
+    calculate_missing_energies = true
+    spc_device = "cpu"
+    spc_omp_threads = 1
+
+A single point is not a relaxation; corrected enthalpies of unrelaxed
+geometries are not equilibrium formation enthalpies.

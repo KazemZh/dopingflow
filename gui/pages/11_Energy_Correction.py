@@ -1,4 +1,4 @@
-"""Independent energy-correction postprocessing, without target recalculation."""
+"""Independent energy corrections and optional missing-energy single points."""
 from pathlib import Path
 import json
 import sys
@@ -17,7 +17,7 @@ from dopingflow.correction_workflow import run_corrections_fit_from_toml
 
 st.set_page_config(page_title="Energy Correction", layout="wide")
 st.title("Independent Energy Correction")
-st.caption("Import already evaluated periodic bulk structures and compare fitted M0, M1 and CCE.")
+st.caption("Import periodic bulk structures, optionally calculate missing energies, and compare M0, M1 and CCE.")
 root = Path(st.sidebar.text_input("Project root", str(Path.cwd()))).expanduser().resolve()
 config = root / st.sidebar.text_input("TOML configuration", "input.toml")
 if not config.is_file():
@@ -25,7 +25,26 @@ if not config.is_file():
     st.stop()
 raw = toml.load(str(config))
 batch = dict(raw.get("energy_correction_batch", {}))
-st.subheader("1. Import structures and model")
+st.subheader("1. Experimental reference data")
+st.caption("Select the experimental formation enthalpies used to fit M0, M1 and CCE.")
+source_options = ["kingsbury", "kingsbury+custom", "custom"]
+source_default = batch.get("experimental_source", raw.get("energy_correction", {}).get("experimental_source", "kingsbury"))
+source = st.radio("Experimental data source", source_options,
+    index=source_options.index(source_default) if source_default in source_options else 0,
+    format_func=lambda v: {"kingsbury": "Kingsbury database", "kingsbury+custom": "Kingsbury + user experimental references", "custom": "User experimental references only"}[v],
+    key="batch_experimental_source_visible")
+experimental_data = ""
+if source != "kingsbury":
+    experimental_data = st.text_input("Path to experimental enthalpy CSV",
+        batch.get("experimental_data", raw.get("energy_correction", {}).get("experimental_data", "")))
+    st.download_button("Download experimental data template",
+        "formula,formation_enthalpy,uncertainty,units,phase,temperature,source\n",
+        "experimental_enthalpies.csv", "text/csv")
+    st.caption("Use phase-specific experimental formation enthalpies, typically at 298 K. The units and uncertainty columns are required.")
+st.subheader("2. Import structures and model")
+calculate_missing = st.checkbox("Calculate missing energies (single-point calculation / SPC)",
+                                value=bool(batch.get("calculate_missing_energies", False)))
+st.caption("Existing energies are retained. If enabled, missing energies are calculated using the exact backend/model/head from Reference Build, without relaxation.")
 mode = st.radio("Input source", ["Structures directory", "CSV manifest (advanced)"],
                 index=0, horizontal=True)
 entries = []
@@ -36,13 +55,13 @@ if mode == "Structures directory":
     batch.pop("manifest", None)
     batch["structures_dir"] = directory
     try:
-        entries = discover_directory_targets((root / Path(directory).expanduser()).resolve())
+        entries = discover_directory_targets((root / Path(directory).expanduser()).resolve(), allow_missing_energy=calculate_missing)
         st.write(f"Found {len(entries)} structure files")
         st.dataframe(pd.DataFrame([{
             "Structure": Path(row["structure_path"]).name,
             "Energy file": Path(row["energy_source"]).name if row.get("energy_source") else "",
-            "Total energy (eV)": row.get("energy_total_eV") or "Stored in structure",
-            "Status": row.get("import_error") or "Ready",
+            "Total energy (eV)": row.get("energy_total_eV") or ("SPC required" if row.get("needs_spc") else "Check stored energy"),
+            "Status": row.get("import_error") or ("SPC required" if row.get("needs_spc") else "Ready"),
         } for row in entries]), use_container_width=True, hide_index=True)
     except Exception as exc:
         source_error = str(exc)
@@ -57,7 +76,7 @@ else:
         source_error = str(exc)
         st.info(source_error)
 
-st.markdown("**Model used for the previous calculations**")
+st.markdown("**Model used for imported energies and optional SPC**")
 ref_path = root / "reference_structures/reference_energies.json"
 signature = {}
 if ref_path.is_file():
@@ -109,26 +128,25 @@ else:
     st.error("The selected backend/model/head must match Reference Build. Rebuild and refit the references if necessary.")
 confirmation_context = hashlib.sha256(json.dumps({"input": batch.get("structures_dir") or batch.get("manifest"), "entries": entries, "reference": signature}, sort_keys=True, default=str).encode()).hexdigest()[:16]
 confirmed = st.checkbox(
-    "I confirm that these energies were calculated with the selected model/head and the same package version and checkpoint as Reference Build, and belong to the supplied geometries.",
+    "I confirm that any supplied energies use the selected model/head, package version and checkpoint of Reference Build and belong to the supplied geometries. If no energies are supplied, I confirm the SPC model selection.",
     value=False, key=f"confirm_batch_{backend}_{model}_{task}_{confirmation_context}",
     help="Plain energy files do not contain historical calculation provenance. This is your explicit attestation, not automatic verification.",
 )
 methods = st.multiselect("Correction methods", ["m0", "m1", "cce"],
                          default=batch.get("methods", ["m0", "m1", "cce"]),
                          format_func=str.upper)
-st.subheader("2. Calibration and corrections")
+st.subheader("3. Calibration and corrections")
 auto = st.checkbox("Automatically identify references and fit correction models", value=bool(batch.get("auto_calibrate", True)))
-source = choose("Experimental formation enthalpies", ["kingsbury", "kingsbury+custom", "custom"], batch.get("experimental_source", raw.get("energy_correction", {}).get("experimental_source", "kingsbury")), "batch_experimental_source", format_func=lambda v: {"kingsbury":"Kingsbury database", "kingsbury+custom":"Kingsbury + custom experimental data", "custom":"Custom experimental data only"}[v])
-experimental_data = ""
-if source != "kingsbury":
-    experimental_data = st.text_input("Experimental enthalpies CSV", batch.get("experimental_data", raw.get("energy_correction", {}).get("experimental_data", "")))
-    st.download_button("Download experimental data template", "formula,formation_enthalpy,uncertainty,units,phase,temperature,source\n", "experimental_enthalpies.csv", "text/csv")
-st.caption("Automatic calibration reuses phase-matched Reference Build energies by default. Missing coverage is reported without recalculating targets.")
+st.caption("Automatic calibration reuses phase-matched Reference Build energies by default.")
 ids = [str(row["structure_id"]) for row in entries if row.get("structure_id") and not row.get("import_error")]
 parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
                 batch.get("parent_id", ""), "batch_parent",
                 format_func=lambda v: v or "None — formation enthalpies only")
 with st.expander("Advanced settings"):
+    if calculate_missing:
+        batch["spc_device"] = choose("SPC device", ["cpu", "cuda"], batch.get("spc_device", "cpu"), "batch_spc_device")
+        batch["spc_gpu_id"] = int(st.number_input("SPC GPU ID", min_value=0, value=int(batch.get("spc_gpu_id", 0)), step=1))
+        batch["spc_omp_threads"] = int(st.number_input("SPC CPU threads", min_value=1, value=int(batch.get("spc_omp_threads", 1)), step=1))
     if auto:
         batch["composition_calibration_selection"] = choose("M0/M1 calibration structures", ["references", "directory", "manifest", "phase_resolved"], batch.get("composition_calibration_selection", "references"), "batch_comp_calibration")
         batch["cce_calibration_selection"] = choose("CCE calibration structures", ["references", "directory", "manifest", "phase_resolved"], batch.get("cce_calibration_selection", "references"), "batch_cce_calibration")
@@ -153,6 +171,7 @@ with st.expander("Advanced settings"):
         paths[method] = st.text_input(f"{method.upper()} parameter JSON (optional)", paths.get(method, ""))
     batch["model_paths"] = paths
 batch.update(auto_calibrate=auto, experimental_source=source, experimental_data=experimental_data,
+             calculate_missing_energies=calculate_missing,
              methods=methods, provenance=prov, parent_id=parent, delta_mu_O_eV=delta_mu,
              output_dir=outdir, allow_unverified_energy_binding=confirmed)
 raw["energy_correction_batch"] = batch
@@ -164,7 +183,7 @@ if st.button("RUN — calibrate and apply" if auto else "Apply selected correcti
         st.success(f"Results written to {result}")
     except Exception as exc:
         st.error(str(exc))
-st.subheader("3. Compare results")
+st.subheader("4. Compare results")
 csv_path = (root / outdir / "corrected_energies.csv").resolve()
 if csv_path.is_file():
     df = pd.read_csv(csv_path)

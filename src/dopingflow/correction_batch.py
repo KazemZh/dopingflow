@@ -1,4 +1,4 @@
-"""Independent, calculator-free application of fitted energy corrections."""
+"""Independent energy corrections with optional missing-energy single points."""
 
 from __future__ import annotations
 
@@ -143,7 +143,7 @@ def _load_batch_model(root: Path, ref: Mapping[str, Any], family: str,
                    "terms": list(model.correction_terms)}
 
 
-def read_target(path: Path, frame: str, supplied_energy: str):
+def read_target(path: Path, frame: str, supplied_energy: str, *, allow_missing: bool = False):
     """Read final geometry and stored energy; never call a calculator."""
     energy = supplied_energy
     if path.suffix.lower() in {".xyz", ".extxyz", ".traj"}:
@@ -165,7 +165,7 @@ def read_target(path: Path, frame: str, supplied_energy: str):
         if atoms.calc is not None:
             stored = atoms.calc.results.get("energy", stored)
         if not energy:
-            if stored is None:
+            if stored is None and not allow_missing:
                 raise ValueError("No stored total energy; provide energy_total_eV")
             energy = stored
         elif stored is not None and not math.isclose(float(energy), float(stored), abs_tol=1e-6, rel_tol=0):
@@ -176,6 +176,8 @@ def read_target(path: Path, frame: str, supplied_energy: str):
         structure = Structure.from_file(str(path))
     if not structure.is_ordered:
         raise ValueError("Disordered structures are not supported")
+    if allow_missing and (energy is None or energy == ""):
+        return structure, None
     return structure, _number(energy, "Total energy (eV)")
 
 
@@ -252,7 +254,7 @@ def correction_application(model, structure: Structure, states_path: Path | None
 STRUCTURE_SUFFIXES = {".vasp", ".poscar", ".cif", ".xyz", ".extxyz", ".traj"}
 
 
-def discover_directory_targets(directory: Path) -> list[dict[str, Any]]:
+def discover_directory_targets(directory: Path, *, allow_missing_energy: bool = False) -> list[dict[str, Any]]:
     """One structure per file, optional matching scalar energy / metadata file.
 
     A plain energy file holds exactly one finite number in eV per whole cell.
@@ -302,7 +304,9 @@ def discover_directory_targets(directory: Path) -> list[dict[str, Any]]:
                     raise ValueError("Energy file changed while being read")
                 row.update(energy_source=str(energy_path.resolve()), energy_source_sha256=sha)
             elif path.suffix.lower() not in {".xyz", ".extxyz", ".traj"}:
-                raise ValueError(f"Missing energy file; expected {sid}.energy or {sid}.txt")
+                if not allow_missing_energy:
+                    raise ValueError(f"Missing energy file; expected {sid}.energy or {sid}.txt")
+                row["needs_spc"] = True
             states = directory / (path.stem + ".oxidation_states.json")
             if states.is_file():
                 if stems.count(sid) > 1:
@@ -335,6 +339,8 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         mu_o += delta_mu
     allow = bool(cfg.get("allow_unverified_energy_binding", False))
     defaults = cfg.get("provenance", {})
+    calculate_missing = bool(cfg.get("calculate_missing_energies", False))
+    spc = None
     models, model_info = {}, {}
     automatic = bool(cfg.get("auto_calibrate", False))
     for family in methods:
@@ -347,7 +353,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             model_info[family] = {"error": str(exc)}
     manifest_sha = _sha(manifest) if manifest else None
     if directory_mode:
-        entries = discover_directory_targets(source_dir)
+        entries = discover_directory_targets(source_dir, allow_missing_energy=calculate_missing)
     else:
         with manifest.open(newline="", encoding="utf-8-sig") as handle:
             reader = csv.DictReader(handle)
@@ -373,8 +379,19 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             sha = _sha(path)
             metadata = dict(defaults)
             metadata.update({k: v for k, v in row.items() if v not in (None, "")})
-            binding = validate_external(metadata, signature, sha, allow)
-            structure, energy = read_target(path, row.get("frame") or "", row.get("energy_total_eV") or "")
+            structure, energy = read_target(path, row.get("frame") or "", row.get("energy_total_eV") or "", allow_missing=calculate_missing)
+            if energy is None:
+                # Only absent energies reach SPC; malformed or contradictory
+                # supplied energies remain explicit errors.
+                if spc is None:
+                    from dopingflow.correction_batch_spc import ReferenceSinglePoints
+                    spc = ReferenceSinglePoints(root, out, signature, cfg)
+                energy, spc_info = spc.evaluate(structure, sha, row.get("frame") or "")
+                binding = "calculated_same_reference_backend"
+                result.update(energy_origin="single_point", **spc_info)
+            else:
+                binding = validate_external(metadata, signature, sha, allow)
+                result["energy_origin"] = "imported"
             if _sha(path) != sha:
                 raise ValueError("Input file changed while being read")
             counts = structure.composition.get_el_amt_dict()
@@ -502,6 +519,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         "structures_dir": str(source_dir) if directory_mode else None,
         "directory_input_hash": content_hash(entries) if directory_mode else None,
         "backend_signature": signature, "models": model_info,
+        "calculate_missing_energies": calculate_missing,
         "elemental_energies_eV_per_atom": elements, "mu_O_eV": mu_o,
         "delta_mu_O_eV": delta_mu, "rows": output_rows,
         "uncertainty_scope": "fitted parameter covariance only",
