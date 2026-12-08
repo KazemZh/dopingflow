@@ -8,7 +8,7 @@ import streamlit as st
 import toml
 from dopingflow.gpaw_xc import xc_input, normalize_xc
 
-from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status_sections
+from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, prepare_benchmark, status_sections
 from dopingflow.benchmark_plots import figures
 from dopingflow.benchmark_energies import ENERGY_METRICS, OPTIONAL
 from dopingflow.environments import discover_conda_environments, run_worker
@@ -43,69 +43,6 @@ cutoff = b.number_input("Cutoff (eV)", min_value=1.0, value=float(dft.get("cutof
 kpts = c.text_input("k-point mesh", " ".join(map(str,dft.get("kpts",[2,2,2]))))
 smearing = a.number_input("Smearing (eV)", min_value=0.0, value=float(dft.get("smearing",.05)))
 spin = b.selectbox("Spin polarization", ["auto","true","false"], index=["auto","true","false"].index(str(dft.get("spinpol","auto")).lower()))
-st.subheader("Energy accuracy metrics")
-st.caption("Relative energy is always evaluated for identical compositions. Raw total energy is retained as a diagnostic, not the default recommendation metric.")
-ec = cfg.get("energy_metrics", {})
-# Widget defaults must not change after saving TOML. Older Streamlit
-# releases include defaults in widget identity even when a key is supplied.
-# Keep a path-scoped persistent draft independent of widget cleanup/reruns.
-energy_scope = "benchmark_energy:" + str(path.resolve())
-energy_draft_key = energy_scope + ":draft"
-if energy_draft_key not in st.session_state:
-    st.session_state[energy_draft_key] = dict(ec)
-def energy_widget(field, widget, label, *args, initial, **kwargs):
-    draft = st.session_state[energy_draft_key]
-    widget_key = energy_scope + ":widget:" + field
-    if widget_key not in st.session_state:
-        st.session_state[widget_key] = draft.get(field, initial)
-    def remember():
-        st.session_state[energy_draft_key][field] = st.session_state[widget_key]
-    value = widget(label, *args, key=widget_key, on_change=remember, **kwargs)
-    draft[field] = value
-    return value
-
-labels = {k: ENERGY_METRICS[k+"_energy_mae"][0] for k in OPTIONAL}
-enabled = energy_widget("enabled", st.multiselect, "Additional energy metrics", list(OPTIONAL),
-                        initial=[], format_func=labels.get)
-energy_options = {"enabled": list(enabled)}
-if "aligned" in enabled:
-    energy_options["alignment_structures"] = energy_widget("alignment_structures", st.text_input,
-        "Separate alignment calibration structures (file or directory)", initial="")
-    st.caption("Use independent, DFT-labelled or calculable structures with sufficient composition diversity; test geometries are never used to fit offsets.")
-if "formation" in enabled:
-    energy_options["elemental_references"] = energy_widget("elemental_references", st.text_input,
-        "Elemental reference structures (file or directory)", initial="")
-    st.caption("One chosen elemental reference phase per element, e.g. Ce metal and O₂. All models and DFT evaluate the same reference geometries independently.")
-if "atomization" in enabled or "cohesive" in enabled:
-    atom_modes = ["automatic", "manual"]
-    old_mode = "manual" if ec.get("atomic_references") else "automatic"
-    atomic_mode = energy_widget("atomic_reference_mode", st.radio, "Isolated atom references", atom_modes,
-        initial=old_mode, format_func=lambda v: "Generate automatically from benchmark structures" if v=="automatic" else "Use my own atomic references")
-    energy_options["atomic_reference_mode"] = atomic_mode
-    if atomic_mode == "automatic":
-        st.caption("DopingFlow detects all elements in the test dataset, creates one neutral atom for each and evaluates it independently with each model. GPAW uses spin polarization, Hund's rule and gamma-point sampling.")
-        with st.expander("Advanced atomic reference settings"):
-            energy_options["atomic_box_A"] = energy_widget("atomic_box_A", st.number_input,
-                "Cubic atomic reference box (Å)", initial=20., min_value=10., step=1.)
-            st.caption("Default: 20 Å side length. Test vacuum convergence and the atomic electronic state for quantitative accuracy; automatic Hund initialization is not a guaranteed ground state.")
-    else:
-        energy_options["atomic_references"] = energy_widget("atomic_references", st.text_input,
-            "Isolated atom reference structures (file or directory)", initial="")
-        st.caption("Provide one neutral atom per element with appropriate vacuum and initial magnetic moments.")
-    if mode == "import":
-        energy_options["calculate_missing_atomic_dft"] = energy_widget("calculate_missing_atomic_dft", st.checkbox,
-            "Calculate missing isolated-atom DFT references with GPAW", initial=False,
-            help="Keeps imported test labels unchanged. Enable only if the selected GPAW XC, PAW reference convention and numerical settings are compatible with your imported DFT energies.")
-        st.caption("Import-only mode otherwise needs compatible atomic DFT labels. Hybrid/run mode evaluates missing atomic references automatically.")
-    st.caption("Some ML models cannot represent isolated atoms; unsupported calculations are reported, not assigned zero.")
-if "vacancy" in enabled or "adsorption" in enabled:
-    energy_options["reaction_references"] = energy_widget("reaction_references", st.text_input,
-        "Additional reaction reference structures (optional)", initial="")
-    energy_options["reaction_manifest"] = energy_widget("reaction_manifest", st.text_input,
-        "Balanced reaction CSV", initial="")
-    st.download_button("Download reaction CSV example", "reaction_id,kind,structure_id,coefficient,normalize_by\nvac1,vacancy,defect.vasp:0,1,1\nvac1,vacancy,pristine.vasp:0,-1,1\nvac1,vacancy,O2.xyz:0,0.5,1\nads1,adsorption,adsorbed.vasp:0,1,1\nads1,adsorption,clean.vasp:0,-1,1\nads1,adsorption,molecule.xyz:0,-1,1\n", "reactions_example.csv", "text/csv")
-    st.caption("Use filename:zero-based frame, or the full dataset ID if ambiguous. Negative coefficients are reactants; positive coefficients are products. Normalize by number of vacancies or adsorbed molecules. The code checks elemental balance, not the physical identity of the reaction.")
-st.caption("In import mode, reference geometries need matching DFT labels unless the explicit atomic DFT option is enabled. Run/hybrid mode calculates missing labels. Missing references are reported, not assigned zero.")
 st.subheader("2. Environment mapping")
 env_rows = []
 for name in (*BACKENDS,"dft"):
@@ -290,6 +227,67 @@ resume = c.checkbox("Reuse completed results", cfg.get("resume",True))
 scale = st.text_input("Optional supercell repeats of first structure; separate with semicolons",
     "; ".join(" ".join(map(str,r)) for r in cfg.get("scaling_repeats",[])), placeholder="1 1 1; 2 2 1; 2 2 2")
 
+
+# Submit energy settings and the requested action together. A form prevents
+# a run-click from using the previous browser widget state.
+st.subheader("Energy accuracy metrics")
+st.caption("Relative energy is always evaluated for identical compositions. Raw energy is diagnostic only.")
+st.caption("Configuration: " + str(path.resolve()))
+from dopingflow import mlip_benchmark as benchmark_controller
+st.caption("Benchmark controller: " + str(Path(benchmark_controller.__file__).resolve()))
+ec = cfg.get("energy_metrics", {})
+energy_scope = "benchmark_energy_form:" + str(path.resolve())
+labels = {k: ENERGY_METRICS[k+"_energy_mae"][0] for k in OPTIONAL}
+# Stable state independent of changing TOML defaults and previous pages.
+def form_value(field, widget, label, *args, initial, **kwargs):
+    key = energy_scope + ":" + field
+    if key not in st.session_state:
+        st.session_state[key] = ec.get(field, initial)
+    return widget(label, *args, key=key, **kwargs)
+
+with st.form(energy_scope, clear_on_submit=False):
+    enabled = form_value("enabled", st.multiselect, "Additional energy metrics", list(OPTIONAL),
+                         initial=[], format_func=labels.get)
+    st.caption("Atomization and cohesive energies automatically generate isolated atoms for every element; no reference directory is needed.")
+    with st.expander("Advanced energy reference settings (optional)"):
+        atomic_mode = form_value("atomic_reference_mode", st.radio, "Isolated atom references",
+                                 ["automatic","manual"],
+                                 initial="manual" if ec.get("atomic_references") else "automatic",
+                                 format_func=lambda v: "Generate automatically from benchmark structures" if v=="automatic" else "Use my own atomic references")
+        atomic_box = form_value("atomic_box_A", st.number_input, "Cubic atomic reference box (Å)",
+                                initial=20., min_value=10., step=1.)
+        atomic_path = form_value("atomic_references", st.text_input, "Isolated atom reference structures (manual mode only)", initial="")
+        atomic_dft = form_value("calculate_missing_atomic_dft", st.checkbox,
+                               "Calculate missing isolated-atom DFT references with GPAW in import mode",
+                               initial=False)
+        st.caption("GPAW uses spin polarization and gamma-point sampling for atomic references; automatic atoms use Hund initialization. Verify vacuum convergence and compatibility with imported DFT.")
+        alignment_path = form_value("alignment_structures", st.text_input, "Separate alignment calibration structures (file or directory)", initial="")
+        elemental_path = form_value("elemental_references", st.text_input, "Elemental reference structures (file or directory)", initial="")
+        reaction_path = form_value("reaction_references", st.text_input, "Additional reaction reference structures (optional)", initial="")
+        reaction_manifest = form_value("reaction_manifest", st.text_input, "Balanced reaction CSV", initial="")
+        st.caption("Alignment needs independent calibration geometries. Formation energy needs one elemental phase per element. Vacancy/adsorption need balanced reactions using filename:frame identifiers.")
+    cols = st.columns(4)
+    save_clicked = cols[0].form_submit_button("Save configuration")
+    preview_clicked = cols[1].form_submit_button("Preview dataset")
+    probe_clicked = cols[2].form_submit_button("Test environments")
+    run_clicked = cols[3].form_submit_button("Run benchmark", type="primary")
+energy_options = {"enabled": list(enabled)}
+if "aligned" in enabled:
+    energy_options["alignment_structures"] = alignment_path
+if "formation" in enabled:
+    energy_options["elemental_references"] = elemental_path
+if "atomization" in enabled or "cohesive" in enabled:
+    energy_options["atomic_reference_mode"] = atomic_mode
+    if atomic_mode == "automatic":
+        energy_options["atomic_box_A"] = atomic_box
+    else:
+        energy_options["atomic_references"] = atomic_path
+    if mode == "import":
+        energy_options["calculate_missing_atomic_dft"] = atomic_dft
+if "vacancy" in enabled or "adsorption" in enabled:
+    energy_options.update(reaction_references=reaction_path, reaction_manifest=reaction_manifest)
+st.download_button("Download reaction CSV example", "reaction_id,kind,structure_id,coefficient,normalize_by\nvac1,vacancy,defect.vasp:0,1,1\nvac1,vacancy,pristine.vasp:0,-1,1\nvac1,vacancy,O2.xyz:0,0.5,1\nads1,adsorption,adsorbed.vasp:0,1,1\nads1,adsorption,clean.vasp:0,-1,1\nads1,adsorption,molecule.xyz:0,-1,1\n", "reactions_example.csv", "text/csv")
+
 def save():
     envs = mapped_environments()
     model_list = pack_queue(selected_models)
@@ -310,30 +308,33 @@ def save():
     saved_energy = toml.load(path)["mlip_benchmark"].get("energy_metrics", {})
     if saved_energy != energy_options:
         raise ValueError("Saved energy metrics differ from the selected settings; benchmark not started")
+    return new
 
-st.markdown("**Additional energy metrics for next run:** " + (", ".join(labels[k] for k in enabled) if enabled else "None"))
-if "atomization" in enabled or "cohesive" in enabled:
-    st.caption("Atomic references: " + energy_options["atomic_reference_mode"])
-cols = st.columns(3)
-# Render every button on every Streamlit rerun before selecting an action.
-save_clicked = cols[0].button("Save configuration", key="benchmark_save")
-probe_clicked = cols[1].button("Test environments", key="benchmark_probe")
-run_clicked = cols[2].button("Run benchmark", type="primary", key="benchmark_run")
-action = "save" if save_clicked else "probe" if probe_clicked else "run" if run_clicked else ""
+action = "save" if save_clicked else "preview" if preview_clicked else "probe" if probe_clicked else "run" if run_clicked else ""
 if action:
     try:
-        save()
-        if action != "save":
+        submitted = save()
+        st.write("Submitted energy metrics:", ", ".join(labels[k] for k in submitted["energy_metrics"]["enabled"]) or "None")
+        if action in ("preview", "run"):
+            _, _, _, _, plan = prepare_benchmark(path, config_snapshot=submitted, required_metrics=enabled)
+            st.write(f"Prepared {len(plan['structures'])} structures; no calculator is needed for preparation.")
+            st.dataframe(plan["structures"], hide_index=True, use_container_width=True)
+        if action in ("run","probe"):
             with st.spinner("Running isolated workers. See worker logs in output directory."):
-                result_dir = run_benchmark(path, probe=action=="probe")
+                result_dir = run_benchmark(path, probe=action=="probe", config_snapshot=submitted, required_metrics=enabled)
             status = json.loads((result_dir/("probe_status.json" if action=="probe" else "status.json")).read_text())
             incomplete = any(r["returncode"] or r.get("incomplete") for r in status)
             if action=="run":
-                incomplete = incomplete or any(not r["complete"] for r in json.loads((result_dir/"summary.json").read_text()))
+                result_rows = json.loads((result_dir/"summary.json").read_text())
+                incomplete = incomplete or any(not r["complete"] or any(
+                    r.get(k+"_energy_mae") is None or r.get(k+"_count",0) != r.get(k+"_expected",0)
+                    for k in enabled) for r in result_rows)
             if incomplete:
                 st.warning("Finished with incomplete results. Inspect worker logs and coverage below.")
             else:
                 st.success("All selected workers completed.")
+        elif action=="preview":
+            st.success("Dataset preview complete. No DFT or ML calculations were started.")
         else:
             st.success("Configuration saved.")
     except Exception as exc:

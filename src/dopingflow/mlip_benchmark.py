@@ -343,10 +343,50 @@ def recommend(rows, energy_limit, force_limit, device, energy_metric="relative_e
     return min(eligible, key=lambda r: r["median_seconds"], default=None)
 
 
-def run_benchmark(config_path, *, probe=False):
+def prepare_benchmark(config_path, *, config_snapshot=None, required_metrics=()):
+    """Build and validate the exact execution dataset without starting a worker."""
+    import copy
+    from dopingflow.benchmark_energies import add_auxiliary, load_reactions, OPTIONAL
     path = Path(config_path).resolve()
     root = path.parent
-    config = load_config(path)
+    config = load_config(path) if config_snapshot is None else copy.deepcopy(config_snapshot)
+    enabled = config.get("energy_metrics", {}).get("enabled", [])
+    if not isinstance(enabled, list) or set(enabled) - set(OPTIONAL):
+        raise ValueError("Invalid benchmark energy metric selection")
+    if set(required_metrics) - set(enabled):
+        raise ValueError("Required energy metrics are absent from execution configuration: " +
+                         ", ".join(sorted(set(required_metrics) - set(enabled))))
+    dataset, refs = make_dataset(config, root)
+    dataset, refs = add_auxiliary(config, root, dataset, refs)
+    reactions = load_reactions(config, root, dataset)
+    if set(enabled).intersection(("atomization", "cohesive")):
+        options = config["energy_metrics"]
+        mode = options.get("atomic_reference_mode", "manual" if options.get("atomic_references") else "automatic")
+        targets = {z for r in dataset if not r["scaling"] and not r.get("energy_role")
+                   for z in r["geometry"]["numbers"]}
+        atoms = [r for r in dataset if r.get("energy_role") == "atomic"]
+        if mode == "automatic":
+            generated = [r["geometry"]["numbers"][0] for r in atoms]
+            if set(generated) != targets or len(generated) != len(targets):
+                raise ValueError("Automatic atomization dataset is incomplete; no workers were started")
+    output = (root / Path(config.get("output_dir", "00_mlip_benchmark")).expanduser()).resolve()
+    from ase.data import chemical_symbols
+    plan = dict(configuration_path=str(path), controller_source=str(Path(__file__).resolve()),
+                energy_metrics=config.get("energy_metrics", {}), output_directory=str(output),
+                structures=[dict(id=r["id"], role=r.get("energy_role") or ("scaling" if r["scaling"] else "target"),
+                                 atoms=len(r["geometry"]["numbers"]),
+                                 elements=sorted({chemical_symbols[z] for z in r["geometry"]["numbers"]}),
+                                 dft_label_available=r["id"] in refs) for r in dataset],
+                reactions=reactions, config_sha256=digest(config))
+    output.mkdir(parents=True, exist_ok=True)
+    atomic_json(output / "benchmark_plan.json", plan)
+    return config, dataset, refs, reactions, plan
+
+
+def run_benchmark(config_path, *, probe=False, config_snapshot=None, required_metrics=()):
+    path = Path(config_path).resolve()
+    root = path.parent
+    config = load_config(path) if config_snapshot is None else config_snapshot
     output = (root / Path(config.get("output_dir", "00_mlip_benchmark")).expanduser()).resolve()
     output.mkdir(parents=True, exist_ok=True)
     selected = jobs(config, root)
@@ -357,10 +397,10 @@ def run_benchmark(config_path, *, probe=False):
         statuses = [launch(j, e, root, output, [], True)[1] for j, e in selected]
         atomic_json(output / "probe_status.json", statuses)
         return output
-    dataset, refs = make_dataset(config, root)
-    from dopingflow.benchmark_energies import add_auxiliary, load_reactions, energy_analysis
-    dataset, refs = add_auxiliary(config, root, dataset, refs)
-    reactions = load_reactions(config, root, dataset)
+    from dopingflow.benchmark_energies import energy_analysis
+    config, dataset, refs, reactions, plan = prepare_benchmark(path, config_snapshot=config, required_metrics=required_metrics)
+    print("Benchmark plan:", plan["configuration_path"], "metrics:", plan["energy_metrics"],
+          "structures:", [r["id"] for r in dataset], flush=True)
     atomic_json(output / "dataset.json", dataset)
     atomic_json(output / "benchmark_config.json", config)
     statuses, predictions = [], []

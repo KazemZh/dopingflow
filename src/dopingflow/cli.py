@@ -535,11 +535,18 @@ def sequential_run_cmd(
 def mlip_benchmark_cmd(
     config: Path = typer.Option(Path("benchmark.toml"), "-c", "--config", exists=True),
     probe: bool = typer.Option(False, "--probe", help="Test calculator environments without evaluating structures."),
+    prepare_only: bool = typer.Option(False, "--prepare-only", help="Print and save the exact dataset without starting calculators."),
+    require_energy_metric: list[str] = typer.Option([], "--require-energy-metric", help="Refuse to run if this selected metric is missing."),
 ) -> None:
     """Compare MLIP accuracy and speed using isolated calculator environments."""
     from dopingflow.mlip_benchmark import run_benchmark
     import json
-    output = run_benchmark(config, probe=probe)
+    if prepare_only:
+        from dopingflow.mlip_benchmark import prepare_benchmark
+        _, _, _, _, plan = prepare_benchmark(config, required_metrics=require_energy_metric)
+        typer.echo(json.dumps(plan, indent=2))
+        return
+    output = run_benchmark(config, probe=probe, required_metrics=require_energy_metric)
     status = json.loads((output / ("probe_status.json" if probe else "status.json")).read_text())
     typer.echo(f"Benchmark output: {output}")
     for row in status:

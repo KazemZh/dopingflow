@@ -567,7 +567,7 @@ def test_gui_optional_energy_metrics_saved(tmp_path, monkeypatch):
     for label, value in [
         ("Separate alignment calibration structures (file or directory)","calibration"),
         ("Elemental reference structures (file or directory)","elements"),
-        ("Isolated atom reference structures (file or directory)","atoms"),
+        ("Isolated atom reference structures (manual mode only)","atoms"),
         ("Balanced reaction CSV","reactions.csv")]:
         next(w for w in app.text_input if w.label == label).set_value(value).run()
     next(w for w in app.button if w.label == "Save configuration").click().run()
@@ -616,7 +616,7 @@ def test_gui_atomic_generation_default(tmp_path, monkeypatch):
     next(w for w in app.multiselect if w.label=="Additional energy metrics").set_value(["atomization"]).run()
     assert not app.exception
     assert next(w for w in app.radio if w.label=="Isolated atom references").value=="automatic"
-    assert not any(w.label=="Isolated atom reference structures (file or directory)" for w in app.text_input)
+    assert next(w for w in app.text_input if w.label=="Isolated atom reference structures (manual mode only)").value==""
     next(w for w in app.button if w.label=="Save configuration").click().run()
     assert not app.exception
     config=toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["energy_metrics"]
@@ -637,42 +637,70 @@ def test_energy_selection_survives_save_rerun_and_actual_run(tmp_path, monkeypat
     import toml
     import json
     monkeypatch.chdir(tmp_path)
-    write(tmp_path/"POSCAR_initial", Atoms("PdCO",positions=[[0,0,0],[1,1,1],[2,2,2]],
+    write(tmp_path/"POSCAR_initial", Atoms("Pd24CO",positions=[[i*.2,0,0] for i in range(26)],
                                          cell=[8,8,8],pbc=True), format="vasp")
     (tmp_path/"benchmark.toml").write_text(toml.dumps({"mlip_benchmark":{
-        "structures":"POSCAR_initial", "dft":{"mode":"run"}}}))
+        "structures":"POSCAR_initial", "dft":{"mode":"run"}, "output_dir":"surface",
+        "models":[{"name":"MACE","backend":"mace","model":"small","environment":"mace","devices":["cpu"]}],
+        "environments":{"mace":{"manager":"current"}, "dft":{"manager":"current"}}}}))
     calls=[]
-    def fake_run(path, *, probe=False):
-        from dopingflow.benchmark_energies import add_auxiliary
-        cfg=benchmark.load_config(path)
-        dataset, refs=benchmark.make_dataset(cfg, tmp_path)
-        dataset, refs=add_auxiliary(cfg,tmp_path,dataset,refs)
-        calls.append((cfg, [r["id"] for r in dataset]))
-        output=tmp_path/"fake_output"
-        output.mkdir(exist_ok=True)
-        (output/"status.json").write_text("[]")
-        (output/"summary.json").write_text("[]")
-        return output
-    monkeypatch.setattr(benchmark,"run_benchmark",fake_run)
+    def fake_launch(job, env, root, output, dataset, probe=False):
+        calls.append((job["name"], [r["id"] for r in dataset]))
+        predictions={}
+        for r in dataset:
+            nums=r["geometry"]["numbers"]
+            n=len(nums)
+            # Exact elemental offsets should cancel in atomization energy.
+            offset=sum(nums)*10 if job["backend"]!="gpaw" else 0
+            predictions[r["id"]]=dict(status="ok",energy=-5.*n+offset,
+                                      forces=[[0.,0.,0.]]*n,seconds=.1)
+        return predictions, dict(name=job["name"],device=job["device"],returncode=0,
+                                 log="",expected=len(dataset),succeeded=len(dataset),incomplete=False)
+    monkeypatch.setattr(benchmark,"launch",fake_launch)
     page=Path(__file__).resolve().parents[1]/"gui/pages/0_MLIP_Benchmarking.py"
-    app=AppTest.from_file(str(page),default_timeout=30).run()
+    app=AppTest.from_file(str(page),default_timeout=60).run()
     def metrics():
         return next(w for w in app.multiselect if w.label=="Additional energy metrics")
-    metrics().set_value(["atomization"]).run()
+    # Submit the selected metric and the preview action together, as a browser does.
+    metrics().set_value(["atomization"])
+    next(w for w in app.button if w.label=="Preview dataset").click().run()
+    assert not app.exception
+    assert not calls
+    output=tmp_path/"surface"
+    plan=json.loads((output/"benchmark_plan.json").read_text())
+    ids={"000000:POSCAR_initial:0","atomic:auto_C:0","atomic:auto_O:0","atomic:auto_Pd:0"}
+    assert {r["id"] for r in plan["structures"]}==ids
+    assert plan["energy_metrics"]["enabled"]==["atomization"]
     next(w for w in app.button if w.label=="Save configuration").click().run()
     assert not app.exception
     app.run()
     assert metrics().value==["atomization"]
     next(w for w in app.button if w.label=="Run benchmark").click().run()
     assert not app.exception
-    assert len(calls)==1
-    assert calls[0][0]["energy_metrics"]["enabled"]==["atomization"]
-    assert calls[0][0]["energy_metrics"]["atomic_reference_mode"]=="automatic"
-    assert set(calls[0][1])=={"000000:POSCAR_initial:0","atomic:auto_C:0","atomic:auto_O:0","atomic:auto_Pd:0"}
-    # A deliberate deselection remains a valid choice, not silently restored.
-    metrics().set_value([]).run()
+    assert len(calls)==2
+    assert all(set(sids)==ids for _,sids in calls)
+    config=json.loads((output/"benchmark_config.json").read_text())
+    assert config["energy_metrics"]["enabled"]==["atomization"]
+    assert config["energy_metrics"]["atomic_reference_mode"]=="automatic"
+    assert set(json.loads((output/"dft_reference.json").read_text()))==ids
+    row=json.loads((output/"summary.json").read_text())[0]
+    assert row["atomization_energy_mae"]==pytest.approx(0,abs=1e-8)
+    assert row["atomization_count"]==row["atomization_expected"]==1
+    assert (output/"plots"/"atomization_energy_mae.html").is_file()
+    assert (output/"plots"/"atomization_energy_parity.html").is_file()
+    metrics().set_value([])
     next(w for w in app.button if w.label=="Save configuration").click().run()
     app.run()
     assert not app.exception
     assert metrics().value==[]
     assert benchmark.load_config(tmp_path/"benchmark.toml")["energy_metrics"]["enabled"]==[]
+
+
+def test_preparation_refuses_missing_required_metric_before_calculations(tmp_path):
+    import toml
+    from dopingflow.mlip_benchmark import prepare_benchmark
+    path=tmp_path/"benchmark.toml"
+    path.write_text(toml.dumps({"mlip_benchmark":{"structures":"nonexistent",
+                                                  "energy_metrics":{"enabled":[]}}}))
+    with pytest.raises(ValueError,match="Required energy metrics.*atomization"):
+        prepare_benchmark(path,required_metrics=["atomization"])

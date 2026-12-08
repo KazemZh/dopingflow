@@ -112,3 +112,21 @@ the current GPAW runner requires periodic cells (use appropriate vacuum boxes
 for atoms and molecules). Use consistent XC and converged numerical settings.
 Auxiliary structures are excluded from target timing and force statistics,
 though total worker memory still includes them.
+
+
+### Verify the execution dataset before running
+
+Select energy metrics in the launch form near **Run benchmark**. **Preview dataset**
+submits the exact energy settings and writes benchmark_plan.json without starting
+any DFT or ML calculators. It shows the resolved TOML and controller source paths,
+selected metrics and target/auxiliary structures. For Pd24CO with automatic
+atomization, expect one target and three isolated atomic references (C, O, Pd).
+The run submits the same configuration snapshot; a missing required metric or
+incomplete automatic atomic reference inventory raises an error before launching.
+
+CLI equivalent (from the directory containing the chosen benchmark TOML):
+
+    dopingflow mlip-benchmark -c benchmark.toml --prepare-only --require-energy-metric atomization
+
+Remove --prepare-only to run. The guard prevents accidental runs with the selected
+metric missing. Preview does not overwrite existing calculation results or caches.
