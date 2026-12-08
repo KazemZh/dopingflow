@@ -592,6 +592,34 @@ def test_cce_reuses_reference_host_and_oxide_without_manifest(tmp_path, monkeypa
     model = fit(config, tmp_path)
     report = json.loads((model.parent / "correction_fit_report.json").read_text())
     assert {row["formula"] for row in report["accepted_records"]} == {"Li2O", "MgO"}
+    # A fully automatic batch fit must reuse the same references and must not
+    # alter the existing active correction model.
+    from dopingflow.correction_batch import run_corrections_apply
+    from dopingflow.corrections import backend_signature_from_reference
+    active_before = model.read_bytes()
+    signature = backend_signature_from_reference(data, root=tmp_path)
+    external = tmp_path / "external"
+    external.mkdir()
+    for formula, energy in (("Li2O", -3.0), ("MgO", -2.0)):
+        (external / f"{formula}.POSCAR").write_bytes((manifest.parent / f"{formula}.POSCAR").read_bytes())
+        (external / f"{formula}.energy").write_text(str(energy))
+    config["energy_correction_batch"] = {
+        "structures_dir": "external", "auto_calibrate": True,
+        "methods": ["m0", "m1", "cce"],
+        "experimental_source": "custom",
+        "experimental_data": settings["experimental_data"],
+        "provenance": signature,
+        "allow_unverified_energy_binding": True,
+    }
+    output = run_corrections_apply(config, tmp_path)
+    result = json.loads(output.with_suffix(".json").read_text())
+    assert all(row["cce_status"] == "ok" for row in result["rows"]), result
+    assert all(row["m0_status"] == "unavailable" and row["m1_status"] == "unavailable"
+               for row in result["rows"]), result
+    assert all(row["cce_formation_eV"] == pytest.approx(
+        -3.2 if row["structure_id"] == "Li2O" else -2.2) for row in result["rows"])
+    assert model.read_bytes() == active_before
+    assert all("automatic_batch" in detail["path"] for detail in result["models"]["cce"]["scopes"].values())
     settings["cce_states"] += ["Sn4+", "Sb5+"]
     with pytest.raises(ValueError, match=r"(?s)Sn4\+.*Sb5\+"):
         fit(config, tmp_path)

@@ -76,7 +76,9 @@ def fit_scope(raw: Mapping[str, Any], root: Path, ref: Mapping[str, Any],
               signature: Mapping[str, Any], family: str, elements: tuple[str, ...],
               states: tuple[str, ...] = ()):
     """Use the existing checked calibration engine in an isolated cache."""
-    from dopingflow.correction_calibration_extensions import run_corrections_fit
+    # Load the public workflow first so all existing phase/convergence guards
+    # are installed, then use its underlying fit without activating the model.
+    from dopingflow.correction_workflow import _run_corrections_fit as run_corrections_fit
     from dopingflow.oxygen_thermodynamics import parse_oxygen_thermodynamics_config
     from dopingflow.corrections import MODEL_SELECTION_FILENAME
 
