@@ -2131,6 +2131,7 @@ if tab == "Input Builder":
     # OPTIONAL ENERGY CORRECTION
     # -----------------------------
     with st.expander("Energy correction (optional)", expanded=False):
+        st.page_link("pages/11_Energy_Correction.py", label="Open independent Energy Correction (external structures)")
         correction = cfg_edit.setdefault("energy_correction", {})
         # Streamlit may hot-reload app.py while retaining an older gui_config
         # module in sys.modules. Keep this panel usable until the server is

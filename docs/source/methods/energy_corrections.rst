@@ -766,4 +766,4 @@ Independent post-processing
 ---------------------------
 
 See :doc:`standalone_energy_corrections` for applying multiple fitted models
- to external structures without recalculating their energies.
+to external structures without recalculating their energies.

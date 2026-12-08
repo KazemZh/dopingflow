@@ -57,3 +57,88 @@ def test_read_saved_ase_energy(tmp_path):
     assert len(structure) == 3 and energy == -20.5
     with pytest.raises(ValueError, match="disagrees"):
         read_target(path, "", "-22")
+
+
+def test_ceria_batch_three_families_and_reaction_covariance(tmp_path, monkeypatch):
+    import csv
+    import json
+    from dopingflow import correction_batch as batch
+    from dopingflow.corrections import CorrectionModel
+
+    parent = Structure.from_spacegroup(
+        "Fm-3m", Lattice.cubic(5.41), ["Ce", "O"],
+        [[0, 0, 0], [.25, .25, .25]])
+    defect = parent.copy()
+    defect.remove_sites([next(i for i, site in enumerate(defect) if site.specie.symbol == "O")])
+    for name, structure in (("parent", parent), ("defect", defect)):
+        structure.to(filename=str(tmp_path / f"{name}.vasp"), fmt="poscar")
+    defect = Structure.from_file(str(tmp_path / "defect.vasp"))
+    # One oxygen vacancy -> two reduced Ce ions. Formal labels are supplied
+    # explicitly; this test does not assert that bond valence localizes charge.
+    states = []
+    reduced = 0
+    for site in defect:
+        if site.specie.symbol == "O":
+            states.append(-2)
+        elif reduced < 2:
+            states.append(3)
+            reduced += 1
+        else:
+            states.append(4)
+    (tmp_path / "states.json").write_text(json.dumps(states))
+
+    reference = tmp_path / batch.REFERENCE_FILE
+    reference.parent.mkdir()
+    reference.write_text(json.dumps({"references": {
+        "Ce": {"E_per_atom_eV": -4}, "O2": {"E_per_molecule_eV": -10}
+    }}))
+    signature = {"backend": "mace", "model": "small",
+                 "backend_package": "mace-torch", "backend_package_version": "test"}
+    monkeypatch.setattr(batch, "validate_reference_energy_provenance", lambda ref: None)
+    monkeypatch.setattr(batch, "backend_signature_from_reference", lambda ref, **kwargs: signature)
+
+    def model(family, terms, coefficients):
+        n = len(terms)
+        return CorrectionModel(
+            schema_version=1, method="synthetic", fit_id=family,
+            backend_signature=signature, correction_terms=terms,
+            coefficients_eV_per_term=coefficients,
+            covariance_eV2=tuple(tuple(.04 if i == j else 0. for j in range(n)) for i in range(n)),
+            coefficient_uncertainties_eV_per_term=(.2,)*n,
+            experimental_dataset="synthetic", experimental_dataset_version="1",
+            fit_input_hash="test", units={}, calibration_formulas=(), fit_metrics={},
+            model_family=family, target_elements=("Ce",),
+        )
+
+    models = {
+        "m0": model("m0", ("oxide",), (-.2,)),
+        "m1": model("m1", ("oxide", "oxide_cation:Ce"), (-.3, .25)),
+        "cce": model("cce", ("bond:Ce3+", "bond:Ce4+"), (-.1, -.2)),
+    }
+    monkeypatch.setattr(batch, "_load_batch_model",
+                        lambda root, ref, family, explicit: (models[family], {"fit_id": family}))
+    manifest = tmp_path / "energies.csv"
+    manifest.write_text(
+        "structure_id,structure_path,energy_total_eV,parent_id,oxidation_states_path\n"
+        "parent,parent.vasp,-100,parent,\n"
+        "defect,defect.vasp,-93,parent,states.json\n"
+        "invalid,missing.vasp,-10,parent,\n")
+    output = batch.run_corrections_apply({"energy_correction_batch": {
+        "manifest": "energies.csv", "provenance": signature,
+        "allow_unverified_energy_binding": True,
+    }}, tmp_path)
+    rows = json.loads(output.with_suffix(".json").read_text())["rows"]
+    p, d, bad = rows
+    assert d["n_vacancies"] == 1
+    assert d["vacancy_raw_eV"] == pytest.approx(2)
+    assert d["m0_vacancy_eV"] == pytest.approx(2.2)
+    assert d["m1_vacancy_eV"] == pytest.approx(2.3)
+    assert d["m1_vacancy_uncertainty_eV"] == pytest.approx(.2)
+    assert d["m1_formation_eV"] == pytest.approx(d["formation_raw_eV"] + 7*(-.3) + 4*.25)
+    assert d["cce_status"] == "ok", d.get("cce_error")
+    assert d["cce_vacancy_eV"] == pytest.approx(
+        2 + d["cce_correction_eV"] - p["cce_correction_eV"])
+    assert p["cce_vacancy_eV"] == 0
+    assert bad["status"] == "error"
+    with output.open() as handle:
+        assert len(list(csv.DictReader(handle))) == 3

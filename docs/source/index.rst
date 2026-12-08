@@ -68,6 +68,7 @@ Each stage can be executed independently and uses its own configuration block.
    methods/filtering
    methods/bandgap
    methods/energy_corrections
+   methods/standalone_energy_corrections
    methods/formation_energy
    methods/database
    methods/alloy_hull

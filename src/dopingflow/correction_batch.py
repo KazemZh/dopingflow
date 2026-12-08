@@ -246,7 +246,7 @@ def correction_application(model, structure: Structure, states_path: Path | None
         if not math.isclose(sum(states), 0.0, abs_tol=1e-6):
             raise ValueError("CCE requires charge-neutral formal oxidation states")
         structure.add_oxidation_state_by_site(states)
-    return apply_energy_correction(model, structure.composition, structure=structure)
+    return apply_energy_correction(model, structure.composition.element_composition, structure=structure)
 
 
 def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
@@ -276,6 +276,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                 root, ref, family, cfg.get("model_paths", {}).get(family))
         except Exception as exc:
             model_info[family] = {"error": str(exc)}
+    manifest_sha = _sha(manifest)
     with manifest.open(newline="", encoding="utf-8-sig") as handle:
         reader = csv.DictReader(handle)
         if not {"structure_id", "structure_path"}.issubset(reader.fieldnames or []):
@@ -303,10 +304,11 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             parent = (row.get("parent_id") or cfg.get("parent_id") or "").strip()
             states = row.get("oxidation_states_path") or ""
             states_path = _path(manifest.parent, states) if states else None
+            n_cations = sum(v for k, v in counts.items() if k != "O")
             result.update(structure_path=str(path), structure_sha256=sha, provenance=binding,
                           formula=structure.composition.reduced_formula, n_atoms=n_atoms,
                           n_oxygen=counts.get("O", 0), parent_id=parent,
-                          composition=json.dumps(counts, sort_keys=True),
+                          composition=json.dumps(counts, sort_keys=True), n_cations=n_cations,
                           energy_raw_eV=energy, energy_raw_eV_per_atom=energy/n_atoms)
             missing = sorted(set(counts) - set(elements))
             if missing:
@@ -315,6 +317,8 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                 h = energy - sum(elements[k] * v for k, v in counts.items())
                 result.update(formation_status="ok", formation_raw_eV=h,
                               formation_raw_eV_per_atom=h/n_atoms)
+                if n_cations:
+                    result["formation_raw_eV_per_cation"] = h/n_cations
             targets[sid] = (structure, energy, states_path)
         except Exception as exc:
             result.update(status="error", error=str(exc))
@@ -335,6 +339,10 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                     if supported and not cations <= supported:
                         raise ValueError("Target chemistry outside fitted M1 scope")
                 app = correction_application(model, structure, states)
+                if family == "cce":
+                    result["cce_oxidation_state_source"] = str(states) if states else "automatic_or_structure_decorated"
+                    if states:
+                        result["cce_oxidation_states_sha256"] = _sha(states)
                 applications[sid, family] = app
                 c = app.correction_eV
                 result.update({prefix+"status": "ok", prefix+"fit_id": model.fit_id,
@@ -347,6 +355,8 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                     h = result["formation_raw_eV"] + c
                     result.update({prefix+"formation_eV": h,
                                    prefix+"formation_eV_per_atom": h/len(structure)})
+                    if result["n_cations"]:
+                        result[prefix+"formation_eV_per_cation"] = h/result["n_cations"]
             except Exception as exc:
                 result.update({prefix+"status": "error", prefix+"error": str(exc)})
     for sid, (structure, energy, _) in targets.items():
@@ -382,6 +392,8 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                     result[family+"_vacancy_eV_per_vacancy"] = (raw_v+reaction.correction_eV)/n
         except Exception as exc:
             result.update(vacancy_status="error", vacancy_error=str(exc))
+    if _sha(manifest) != manifest_sha:
+        raise ValueError("Manifest changed during batch processing")
     output_rows = list(rows.values())
     out.mkdir(parents=True, exist_ok=True)
     csv_path = out / "corrected_energies.csv"
@@ -391,7 +403,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         writer.writeheader()
         writer.writerows(output_rows)
     _write_json(out / "corrected_energies.json", {
-        "reference_hash": content_hash(ref), "manifest_sha256": _sha(manifest),
+        "reference_hash": content_hash(ref), "manifest_sha256": manifest_sha,
         "backend_signature": signature, "models": model_info,
         "elemental_energies_eV_per_atom": elements, "mu_O_eV": mu_o,
         "delta_mu_O_eV": delta_mu, "rows": output_rows,

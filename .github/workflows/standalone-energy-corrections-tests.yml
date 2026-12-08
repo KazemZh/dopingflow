@@ -1,0 +1,22 @@
+name: Standalone energy correction tests
+
+on:
+  push:
+    branches:
+      - feature/standalone-energy-corrections
+  workflow_dispatch:
+
+jobs:
+  batch-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: pip install -e ".[dev,gui]" ase
+      - name: Compile
+        run: python -m py_compile src/dopingflow/correction_batch.py src/dopingflow/correction_workflow.py src/dopingflow/cli.py gui/pages/11_Energy_Correction.py
+      - name: Run correction tests
+        run: pytest -q tests/test_correction_batch.py tests/test_energy_corrections.py tests/test_correction_model_selection.py tests/test_corrected_formation.py
