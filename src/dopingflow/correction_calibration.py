@@ -1051,6 +1051,11 @@ def run_corrections_fit(
         )
 
     output_dir = model_directory(root, backend_signature)
+    batch_key = raw_cfg.get("_batch_correction_cache_key")
+    if batch_key is not None:
+        if not isinstance(batch_key, str) or len(batch_key) != 64 or any(c not in "0123456789abcdef" for c in batch_key):
+            raise ValueError("Invalid internal batch correction cache key")
+        output_dir = output_dir / "automatic_batch" / batch_key
     output_dir.mkdir(parents=True, exist_ok=True)
     experimental = load_experimental_dataset(config)
     rejected = []
@@ -1560,7 +1565,7 @@ def run_corrections_fit(
             }
         )
     fit_input_hash = content_hash(fit_hash_payload)
-    output_model_path = model_path(root, backend_signature)
+    output_model_path = output_dir / model_path(root, backend_signature).name
     if config.reuse_fitted and output_model_path.exists():
         existing = load_correction_model(output_model_path)
         validate_backend_compatibility(existing, backend_signature)

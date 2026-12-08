@@ -434,6 +434,8 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
         )
 
     target_elements = infer_correction_target_elements(raw_cfg)
+    if raw.get("calibration_target_elements") is not None:
+        target_elements = tuple(s for s in _element_symbols(raw["calibration_target_elements"], setting="[energy_correction].calibration_target_elements") if s != "O")
     m1_raw = raw.get("m1_elements", "workflow")
     if isinstance(m1_raw, str) and m1_raw.strip().lower() == "workflow":
         m1_elements = target_elements
@@ -458,8 +460,8 @@ def parse_correction_config(raw_cfg: Mapping[str, Any], root: Path) -> Correctio
     calibration_selection = str(
         raw.get("calibration_selection", "references" if model_family == "cce" else "manifest")
     ).strip().lower()
-    if calibration_selection == "references" and model_family != "cce":
-        raise ValueError("Reference reuse is available for CCE")
+    if calibration_selection == "references" and model_family != "cce" and not raw_cfg.get("_batch_correction_cache_key"):
+        raise ValueError("Reference reuse is available for CCE (or automatic batch M0/M1)")
     if calibration_selection not in {"directory", "references", "manifest", "phase_resolved"}:
         raise ValueError(
             "[energy_correction].calibration_selection must be directory, references, manifest or phase_resolved"

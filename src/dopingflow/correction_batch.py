@@ -336,7 +336,10 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
     allow = bool(cfg.get("allow_unverified_energy_binding", False))
     defaults = cfg.get("provenance", {})
     models, model_info = {}, {}
+    automatic = bool(cfg.get("auto_calibrate", False))
     for family in methods:
+        if automatic and not cfg.get("model_paths", {}).get(family):
+            continue
         try:
             models[family], model_info[family] = _load_batch_model(
                 root, ref, family, cfg.get("model_paths", {}).get(family))
@@ -397,23 +400,30 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             targets[sid] = (structure, energy, states_path)
         except Exception as exc:
             result.update(status="error", error=str(exc))
+    automatic_models, decorated = {}, {}
+    if automatic:
+        from dopingflow.correction_batch_auto import prepare_automatic_models
+        automatic_models, auto_info, decorated = prepare_automatic_models(raw, root, ref, signature, methods, targets, rows)
+        model_info.update(auto_info)
+    selected_models = {}
     applications = {}
     for sid, (structure, energy, states) in targets.items():
         result = rows[sid]
         for family in methods:
             prefix = family + "_"
-            if family not in models:
+            model = automatic_models.get((sid, family), models.get(family))
+            if model is None:
                 result[prefix+"status"] = "unavailable"
-                result[prefix+"error"] = model_info[family]["error"]
+                result[prefix+"error"] = result.get(prefix+"calibration_error") or model_info.get(family, {}).get("error") or "No supported calibration model"
                 continue
             try:
-                model = models[family]
                 if family == "m1":
                     cations = set(structure.composition.get_el_amt_dict()) - {"O"}
                     supported = set(model.target_elements)
                     if supported and not cations <= supported:
                         raise ValueError("Target chemistry outside fitted M1 scope")
-                app = correction_application(model, structure, states)
+                app = correction_application(model, decorated.get(sid, structure) if family == "cce" else structure, states)
+                selected_models[sid, family] = model
                 if family == "cce":
                     result["cce_oxidation_state_source"] = str(states) if states else "automatic_or_structure_decorated"
                     if states:
@@ -451,16 +461,26 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             if n:
                 result["vacancy_raw_eV_per_vacancy"] = raw_v/n
             for family in methods:
-                if (sid, family) not in applications or (parent, family) not in applications:
-                    result[family+"_vacancy_status"] = "missing_target_or_parent_correction"
+                if (sid, family) not in applications:
+                    result[family+"_vacancy_status"] = "missing_target_correction"
                     continue
-                model = models[family]
+                model = selected_models[sid, family]
+                try:
+                    if (parent, family) in applications and selected_models[parent, family].fit_id == model.fit_id:
+                        parent_app = applications[parent, family]
+                    else:
+                        parent_app = correction_application(model, decorated.get(parent, pstruct) if family == "cce" else pstruct, targets[parent][2])
+                except Exception as exc:
+                    result[family+"_vacancy_status"] = "missing_compatible_parent_correction"
+                    result[family+"_vacancy_error"] = str(exc)
+                    continue
                 vector = combine_feature_vectors(model.correction_terms, (
                     (1.0, applications[sid, family].feature_vector),
-                    (-1.0, applications[parent, family].feature_vector)))
+                    (-1.0, parent_app.feature_vector)))
                 reaction = evaluate_feature_vector(model, vector)
                 result.update({family+"_vacancy_status": "ok",
                                family+"_vacancy_eV": raw_v+reaction.correction_eV,
+                               family+"_vacancy_fit_id": model.fit_id,
                                family+"_vacancy_correction_eV": reaction.correction_eV,
                                family+"_vacancy_uncertainty_eV": reaction.uncertainty_eV})
                 if n:

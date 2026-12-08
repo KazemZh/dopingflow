@@ -65,7 +65,7 @@ def select_references(data, experimental, config, signature, output_dir):
     endpoint = config.optimade_base_url.rstrip("/")
     if not endpoint.endswith("/structures"):
         endpoint += "/structures"
-    elements = {term[5:].rstrip("0123456789+") for term in config.correction_terms}
+    elements = {term[5:].rstrip("0123456789+") for term in config.correction_terms} if config.model_family == "cce" else None
     seen = set()
     for name, entry, path_key, energy_key in inventory:
         if not name or energy_key not in entry:
@@ -73,7 +73,7 @@ def select_references(data, experimental, config, signature, output_dir):
         formula = Composition(name).reduced_formula
         if formula in seen:
             continue
-        if not elements.intersection(Composition(formula).get_el_amt_dict()):
+        if elements is not None and not elements.intersection(Composition(formula).get_el_amt_dict()):
             continue
         records = [r for r in experimental if r.reduced_formula == formula]
         if not records or len(Composition(formula)) != 2 or "O" not in Composition(formula):
