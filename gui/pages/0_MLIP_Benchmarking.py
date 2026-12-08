@@ -228,8 +228,8 @@ scale = st.text_input("Optional supercell repeats of first structure; separate w
     "; ".join(" ".join(map(str,r)) for r in cfg.get("scaling_repeats",[])), placeholder="1 1 1; 2 2 1; 2 2 2")
 
 
-# Submit energy settings and the requested action together. A form prevents
-# a run-click from using the previous browser widget state.
+# Commit metric choices immediately, outside the launch form. The submitted
+# action then uses the persistent choices and the advanced reference settings.
 st.subheader("Energy accuracy metrics")
 st.caption("Relative energy is always evaluated for identical compositions. Raw energy is diagnostic only.")
 st.caption("Configuration: " + str(path.resolve()))
@@ -245,10 +245,32 @@ def form_value(field, widget, label, *args, initial, **kwargs):
         st.session_state[key] = ec.get(field, initial)
     return widget(label, *args, key=key, **kwargs)
 
+# Unlike a multiselect inside a form, each checkbox commits its change
+# immediately. The draft is not a widget key, so navigation cannot clean it up.
+metric_draft_key = energy_scope + ":selected_metrics_v2"
+if metric_draft_key not in st.session_state:
+    st.session_state[metric_draft_key] = list(ec.get("enabled", ["atomization"]))
+def remember_metric(metric, widget_key):
+    selected = set(st.session_state[metric_draft_key])
+    if st.session_state[widget_key]:
+        selected.add(metric)
+    else:
+        selected.discard(metric)
+    st.session_state[metric_draft_key] = [k for k in OPTIONAL if k in selected]
+
+st.markdown("**Additional energy metrics**")
+metric_columns = st.columns(2)
+for i, metric in enumerate(OPTIONAL):
+    widget_key = energy_scope + ":metric_v2:" + metric
+    if widget_key not in st.session_state:
+        st.session_state[widget_key] = metric in st.session_state[metric_draft_key]
+    metric_columns[i % 2].checkbox(labels[metric], key=widget_key,
+        on_change=remember_metric, args=(metric, widget_key))
+enabled = list(st.session_state[metric_draft_key])
+st.caption("Selected for next benchmark: " + (", ".join(labels[k] for k in enabled) or "None"))
+st.caption("Atomization and cohesive energies automatically generate isolated atoms for every element; no reference directory is needed.")
+
 with st.form(energy_scope, clear_on_submit=False):
-    enabled = form_value("enabled", st.multiselect, "Additional energy metrics", list(OPTIONAL),
-                         initial=[], format_func=labels.get)
-    st.caption("Atomization and cohesive energies automatically generate isolated atoms for every element; no reference directory is needed.")
     with st.expander("Advanced energy reference settings (optional)"):
         atomic_mode = form_value("atomic_reference_mode", st.radio, "Isolated atom references",
                                  ["automatic","manual"],
@@ -270,19 +292,7 @@ with st.form(energy_scope, clear_on_submit=False):
     save_clicked = cols[0].form_submit_button("Save configuration")
     preview_clicked = cols[1].form_submit_button("Preview dataset")
     probe_clicked = cols[2].form_submit_button("Test environments")
-    run_clicked = cols[3].form_submit_button("Run benchmark")
-    st.caption("Use these explicit actions to guarantee atomization is included, even if the multi-select is empty.")
-    ac1, ac2 = st.columns(2)
-    atom_preview_clicked = ac1.form_submit_button("Preview atomization dataset")
-    atom_run_clicked = ac2.form_submit_button("Run with atomization energy", type="primary")
-if atom_preview_clicked or atom_run_clicked:
-    enabled = list(dict.fromkeys([*enabled, "atomization"]))
-    # The explicit action guarantees the metric, independently of widget state.
-    # Honor the manual reference option only when a path was actually supplied.
-    if atomic_mode == "manual" and not atomic_path.strip():
-        atomic_mode = "automatic"
-    preview_clicked = atom_preview_clicked
-    run_clicked = atom_run_clicked
+    run_clicked = cols[3].form_submit_button("Run benchmark", type="primary")
 energy_options = {"enabled": list(enabled)}
 if "aligned" in enabled:
     energy_options["alignment_structures"] = alignment_path

@@ -560,8 +560,9 @@ def test_gui_optional_energy_metrics_saved(tmp_path, monkeypatch):
     page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
     app = AppTest.from_file(str(page), default_timeout=30).run()
     assert not app.exception
-    next(w for w in app.multiselect if w.label == "Additional energy metrics").set_value(
-        ["aligned","formation","atomization","cohesive","vacancy","adsorption"])
+    from dopingflow.benchmark_energies import ENERGY_METRICS, OPTIONAL
+    for k in OPTIONAL:
+        next(w for w in app.checkbox if w.label == ENERGY_METRICS[k+"_energy_mae"][0]).set_value(True).run()
     next(w for w in app.radio if w.label == "Isolated atom references").set_value("manual")
     for label, value in [
         ("Separate alignment calibration structures (file or directory)","calibration"),
@@ -612,7 +613,7 @@ def test_gui_atomic_generation_default(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
     app = AppTest.from_file(str(page), default_timeout=30).run()
-    next(w for w in app.multiselect if w.label=="Additional energy metrics").set_value(["atomization"])
+    assert next(w for w in app.checkbox if w.label=="Atomization energy").value is True
     assert next(w for w in app.radio if w.label=="Isolated atom references").value=="automatic"
     assert next(w for w in app.text_input if w.label=="Isolated atom reference structures (manual mode only)").value==""
     next(w for w in app.button if w.label=="Save configuration").click().run()
@@ -657,10 +658,14 @@ def test_energy_selection_survives_save_rerun_and_actual_run(tmp_path, monkeypat
     monkeypatch.setattr(benchmark,"launch",fake_launch)
     page=Path(__file__).resolve().parents[1]/"gui/pages/0_MLIP_Benchmarking.py"
     app=AppTest.from_file(str(page),default_timeout=60).run()
-    def metrics():
-        return next(w for w in app.multiselect if w.label=="Additional energy metrics")
-    # Submit the selected metric and the preview action together, as a browser does.
-    metrics().set_value(["atomization"])
+    def atomization_checkbox():
+        return next(w for w in app.checkbox if w.label=="Atomization energy")
+    assert atomization_checkbox().value is True
+    assert len([w for w in app.button if w.label.startswith("Run ")])==1
+    # Exercise an immediate commit and several reruns before launching.
+    atomization_checkbox().set_value(False).run()
+    atomization_checkbox().set_value(True).run()
+    app.run()
     next(w for w in app.button if w.label=="Preview dataset").click().run()
     assert not app.exception
     assert not calls
@@ -672,7 +677,7 @@ def test_energy_selection_survives_save_rerun_and_actual_run(tmp_path, monkeypat
     next(w for w in app.button if w.label=="Save configuration").click().run()
     assert not app.exception
     app.run()
-    assert metrics().value==["atomization"]
+    assert atomization_checkbox().value is True
     next(w for w in app.button if w.label=="Run benchmark").click().run()
     assert not app.exception
     assert len(calls)==2
@@ -686,21 +691,28 @@ def test_energy_selection_survives_save_rerun_and_actual_run(tmp_path, monkeypat
     assert row["atomization_count"]==row["atomization_expected"]==1
     assert (output/"plots"/"atomization_energy_mae.html").is_file()
     assert (output/"plots"/"atomization_energy_parity.html").is_file()
-    metrics().set_value([])
+    atomization_checkbox().set_value(False).run()
     next(w for w in app.button if w.label=="Save configuration").click().run()
     app.run()
     assert not app.exception
-    assert metrics().value==[]
+    assert atomization_checkbox().value is False
     assert benchmark.load_config(tmp_path/"benchmark.toml")["energy_metrics"]["enabled"]==[]
-    # Explicit actions must work even when selection is empty.
-    next(w for w in app.button if w.label=="Preview atomization dataset").click().run()
-    assert not app.exception
-    assert json.loads((output/"benchmark_plan.json").read_text())["energy_metrics"]["enabled"]==["atomization"]
-    next(w for w in app.button if w.label=="Run with atomization energy").click().run()
+    # Reopen the saved config, enable atomization and a second metric, then
+    # run with the single standard button (no separate atomization action).
+    app=AppTest.from_file(str(page),default_timeout=60).run()
+    assert atomization_checkbox().value is False
+    atomization_checkbox().set_value(True).run()
+    next(w for w in app.checkbox if w.label=="Cohesive energy").set_value(True).run()
+    app.run()
+    next(w for w in app.button if w.label=="Run benchmark").click().run()
     assert not app.exception
     assert len(calls)==4
     assert all(set(sids)==ids for _,sids in calls)
-    assert json.loads((output/"summary.json").read_text())[0]["atomization_count"]==1
+    summary=json.loads((output/"summary.json").read_text())[0]
+    assert summary["atomization_count"]==1
+    assert summary["cohesive_count"]==1
+    assert json.loads((output/"benchmark_config.json").read_text())["energy_metrics"]["enabled"]==["atomization","cohesive"]
+
 
 
 def test_preparation_refuses_missing_required_metric_before_calculations(tmp_path):

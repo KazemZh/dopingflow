@@ -116,7 +116,9 @@ though total worker memory still includes them.
 
 ### Verify the execution dataset before running
 
-Select energy metrics in the launch form near **Run benchmark**. **Preview dataset**
+Select energy metrics using the checkboxes near **Run benchmark**. Each choice is
+committed immediately; atomization is initially checked for new GUI configurations
+without a saved metric selection, and saved choices are respected. **Preview dataset**
 submits the exact energy settings and writes benchmark_plan.json without starting
 any DFT or ML calculators. It shows the resolved TOML and controller source paths,
 selected metrics and target/auxiliary structures. For Pd24CO with automatic
@@ -131,9 +133,9 @@ CLI equivalent (from the directory containing the chosen benchmark TOML):
 Remove --prepare-only to run. The guard prevents accidental runs with the selected
 metric missing. Preview does not overwrite existing calculation results or caches.
 
-To explicitly request atomization even when a saved TOML has an empty metric
-selection, use **Preview atomization dataset** or **Run with atomization energy**
-in the GUI. From the terminal use:
+To request atomization, check **Atomization energy** and use the standard
+**Preview dataset** or **Run benchmark** button. For an explicit command-line
+override even if the TOML contains an empty selection, use:
 
     dopingflow mlip-benchmark -c benchmark.toml --atomization --prepare-only
     dopingflow mlip-benchmark -c benchmark.toml --atomization
