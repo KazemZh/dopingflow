@@ -1,11 +1,17 @@
 """Independent energy-correction postprocessing, without target recalculation."""
 from pathlib import Path
 import json
+import sys
 
 import pandas as pd
 import streamlit as st
 import toml
-from dopingflow.correction_batch import run_corrections_apply
+from dopingflow.correction_batch import discover_directory_targets, run_corrections_apply
+from dopingflow.corrections import backend_signature_from_reference
+from dopingflow.ml_backends import get_mace_model_choices, get_mace_head_choices
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from gui_config import BACKEND_CHOICES, UMA_MODEL_CHOICES, UMA_TASK_CHOICES, GRACE_MODEL_CHOICES
 from dopingflow.correction_workflow import run_corrections_fit_from_toml
 
 st.set_page_config(page_title="Energy Correction", layout="wide")
@@ -34,32 +40,108 @@ if st.button("Fit / archive configured family"):
     except Exception as exc:
         st.error(str(exc))
 st.subheader("2. Import and apply")
-manifest = st.text_input("Energy manifest CSV", batch.get("manifest", "external_structures/energies.csv"))
-st.download_button("Download manifest template",
-    "structure_id,structure_path,energy_total_eV,parent_id,structure_sha256,oxidation_states_path,frame\n"
-    "pristine,pristine.POSCAR,,pristine,,,\ndefect,defect.POSCAR,,pristine,,,\n",
-    "energies_template.csv", "text/csv")
-st.caption("Paths inside the manifest are relative to the CSV. Use POSCAR/CIF plus total energy, or ASE XYZ/trajectory with stored total energy. Optional oxidation-state JSON contains one formal valence per atomic site.")
-methods = st.multiselect("Correction methods", ["m0", "m1", "cce"], default=batch.get("methods", ["m0", "m1", "cce"]))
-prov = dict(batch.get("provenance", {}))
-with st.expander("External energy provenance (same calculator/model; row-specific CSV values override)"):
-    for key in ("backend", "model", "task", "backend_package", "backend_package_version", "model_checkpoint_sha256"):
-        prov[key] = st.text_input(key, str(prov.get(key) or ""))
-    allow = st.checkbox("Explicitly adopt energies lacking an original geometry hash", value=bool(batch.get("allow_unverified_energy_binding", False)))
-    st.caption("Known mismatches are always rejected. Adoption cannot establish the historical energy/geometry binding.")
-parent = st.text_input("Default pristine parent ID (optional)", batch.get("parent_id", ""))
-delta_mu = st.number_input("Physical oxygen chemical potential shift (eV/O)", value=float(batch.get("delta_mu_O_eV", 0.0)), format="%.6f")
-outdir = st.text_input("Results directory", batch.get("output_dir", "energy_correction_batch"))
-batch.update(manifest=manifest, methods=methods, provenance=prov, parent_id=parent,
-             delta_mu_O_eV=delta_mu, output_dir=outdir, allow_unverified_energy_binding=allow)
-with st.expander("Optional explicitly selected model files"):
+mode = st.radio("Input source", ["Structures directory", "CSV manifest (advanced)"],
+                index=0, horizontal=True)
+entries = []
+source_error = ""
+if mode == "Structures directory":
+    directory = st.text_input("Structures directory", batch.get("structures_dir", "external_structures"))
+    st.caption("Put each structure and its matching energy file in this directory. Example: Ce32O63.vasp + Ce32O63.energy (one total energy in eV, e.g. -1490.5). .txt is also accepted; XYZ/TRAJ can contain their own energy.")
+    batch.pop("manifest", None)
+    batch["structures_dir"] = directory
+    try:
+        entries = discover_directory_targets((root / directory).expanduser().resolve())
+        st.write(f"Found {len(entries)} structure files")
+        st.dataframe(pd.DataFrame([{
+            "Structure": Path(row["structure_path"]).name,
+            "Energy file": Path(row["energy_source"]).name if row.get("energy_source") else "",
+            "Total energy (eV)": row.get("energy_total_eV") or "Stored in structure",
+            "Status": row.get("import_error") or "Ready",
+        } for row in entries]), use_container_width=True, hide_index=True)
+    except Exception as exc:
+        source_error = str(exc)
+        st.info(source_error)
+else:
+    batch.pop("structures_dir", None)
+    manifest = st.text_input("Energy manifest CSV", batch.get("manifest", "external_structures/energies.csv"))
+    batch["manifest"] = manifest
+    try:
+        entries = pd.read_csv((root / manifest).expanduser().resolve()).fillna("").to_dict("records")
+    except Exception as exc:
+        source_error = str(exc)
+        st.info(source_error)
+
+st.markdown("**Model used for the previous calculations**")
+ref_path = root / "reference_structures/reference_energies.json"
+signature = {}
+if ref_path.is_file():
+    try:
+        signature = backend_signature_from_reference(json.loads(ref_path.read_text()), root=root)
+    except Exception as exc:
+        st.error(f"Cannot read reference provenance: {exc}")
+else:
+    st.warning("Run Reference Build first to create compatible reference energies.")
+saved = batch.get("provenance", {})
+reference_backend = signature.get("backend", raw.get("references", {}).get("backend", "mace"))
+
+def choose(label, choices, preferred, key, **kwargs):
+    choices = list(dict.fromkeys(choices))
+    return st.selectbox(label, choices, index=choices.index(preferred) if preferred in choices else 0,
+                        key=key, **kwargs)
+
+c1, c2, c3 = st.columns(3)
+with c1:
+    backend = choose("Backend", BACKEND_CHOICES, saved.get("backend", reference_backend), "batch_backend")
+model_lists = {"mace": list(get_mace_model_choices()), "uma": list(UMA_MODEL_CHOICES),
+               "grace": list(GRACE_MODEL_CHOICES), "m3gnet": ["default"]}
+choices = model_lists[backend]
+if backend == reference_backend and signature.get("model") and signature["model"] not in choices:
+    # A custom or older checkpoint is selectable if already registered in the reference cache.
+    choices.append(signature["model"])
+with c2:
+    model = choose("Model", choices, saved.get("model") if saved.get("backend") == backend else signature.get("model"), f"batch_model_{backend}")
+with c3:
+    heads = list(get_mace_head_choices(model)) if backend == "mace" else list(UMA_TASK_CHOICES) if backend == "uma" else []
+    if backend == reference_backend and model == signature.get("model") and signature.get("task") and signature["task"] not in heads:
+        heads.append(signature["task"])
+    if heads:
+        task = choose("Head / task", heads, saved.get("task") if saved.get("model") == model else signature.get("task"), f"batch_task_{backend}_{model}")
+    else:
+        st.selectbox("Head / task", ["Not required"], disabled=True, key=f"batch_no_task_{backend}_{model}")
+        task = ""
+matches = bool(signature) and (backend, model, task) == tuple(str(signature.get(k) or "") for k in ("backend", "model", "task"))
+prov = {"backend": backend, "model": model, "task": task}
+if matches:
+    for key in ("backend_package", "backend_package_version", "model_checkpoint_sha256"):
+        if signature.get(key):
+            prov[key] = signature[key]
+    st.caption(f"Reference calculator: {signature.get('backend_package')} {signature.get('backend_package_version')}.")
+else:
+    st.error("The selected backend/model/head must match Reference Build. Rebuild and refit the references if necessary.")
+confirmed = st.checkbox(
+    "I confirm that these energies were calculated with the selected model/head and the same package version and checkpoint as Reference Build, and belong to the supplied geometries.",
+    value=False, key=f"confirm_batch_{backend}_{model}_{task}",
+    help="Plain energy files do not contain historical calculation provenance. This is your explicit attestation, not automatic verification.",
+)
+methods = st.multiselect("Correction methods", ["m0", "m1", "cce"],
+                         default=batch.get("methods", ["m0", "m1", "cce"]),
+                         format_func=str.upper)
+ids = [str(row["structure_id"]) for row in entries if row.get("structure_id") and not row.get("import_error")]
+parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
+                batch.get("parent_id", ""), "batch_parent",
+                format_func=lambda v: v or "None — formation enthalpies only")
+with st.expander("Advanced settings"):
+    delta_mu = st.number_input("Physical oxygen chemical potential shift (eV/O)", value=float(batch.get("delta_mu_O_eV", 0.0)), format="%.6f")
+    outdir = st.text_input("Results directory", batch.get("output_dir", "energy_correction_batch"))
     paths = dict(batch.get("model_paths", {}))
     for method in methods:
-        paths[method] = st.text_input(f"{method.upper()} parameter JSON", paths.get(method, ""))
+        paths[method] = st.text_input(f"{method.upper()} parameter JSON (optional)", paths.get(method, ""))
     batch["model_paths"] = paths
+batch.update(methods=methods, provenance=prov, parent_id=parent, delta_mu_O_eV=delta_mu,
+             output_dir=outdir, allow_unverified_energy_binding=confirmed)
 raw["energy_correction_batch"] = batch
-st.download_button("Download updated TOML", toml.dumps(raw), "input_energy_correction.toml", "text/plain")
-if st.button("Apply selected corrections", type="primary", disabled=not methods):
+st.download_button("Download updated TOML", toml.dumps(raw), "input_energy_correction.toml", "text/plain", disabled=not confirmed or not matches)
+if st.button("Apply selected corrections", type="primary", disabled=not methods or not matches or not confirmed or bool(source_error) or not entries):
     try:
         with st.spinner("Applying fitted corrections to stored energies"):
             result = run_corrections_apply(raw, root)

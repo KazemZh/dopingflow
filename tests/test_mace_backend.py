@@ -176,3 +176,11 @@ def test_mace_calculator_defaults_mh1_head_when_called_directly(
     )
 
     assert captured["head"] == "omat_pbe"
+
+
+def test_published_multihead_choices():
+    mh1 = ml_backends.get_mace_head_choices("mh-1")
+    assert set(mh1) == {"omat_pbe", "matpes_r2scan", "mp_pbe_refit_add",
+                        "omol", "spice_wB97M", "oc20_usemppbe"}
+    assert set(ml_backends.get_mace_head_choices("mh-0")) == set(mh1) | {"rgd1_b3lyp"}
+    assert ml_backends.get_mace_head_choices("small") == ()

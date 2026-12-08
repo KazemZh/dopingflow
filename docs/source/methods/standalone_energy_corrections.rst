@@ -30,7 +30,28 @@ fabricated. Run corrections-fit with model_family="cce", cce_states=["Ce3+",
 Input
 -----
 
-Make a manifest CSV with one row per final geometry and total energy::
+The simplest input is a directory of final structures and matching energy
+files, for example::
+
+    external_structures/
+        Ce32O64.vasp
+        Ce32O64.energy
+        Ce32O63.vasp
+        Ce32O63.energy
+
+Each .energy (or .txt) file contains exactly one number: the total energy
+of that entire structure in eV, not per atom. The full filename
+(e.g. Ce32O64.vasp.energy) is also accepted. Ambiguous matches and missing
+energies are reported per structure. XYZ/TRAJ can use stored energies.
+Optional .energy.json files can carry energy_total_eV and original model
+provenance, and matching .oxidation_states.json files can supply CCE valences.
+The GUI previews the directory and lets the user choose the backend, model,
+head and pristine parent from dropdowns. The user must confirm the external
+energy provenance; the reference cache is not proof of historical provenance.
+For CLI usage set structures_dir = "external_structures" in place of manifest
+in [energy_correction_batch]. The directory is scanned non-recursively.
+
+Alternatively, make a manifest CSV with one row per final geometry and total energy::
 
     structure_id,structure_path,energy_total_eV,parent_id,structure_sha256,oxidation_states_path,frame
     pristine,pristine.POSCAR,-100,pristine,,,

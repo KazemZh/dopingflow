@@ -35,6 +35,23 @@ _MACE_FALLBACK_MODELS = (
 # MACE multi-head checkpoints do not necessarily contain a head named
 # ``default``.  Supplying a known compatible head here makes an omitted/blank
 # task safe while still allowing users to select a different head explicitly.
+# Released checkpoint head names (not training dataset names). MH-1 does
+# not include RGD1; that head is available in MH-0.
+_MACE_MH1_HEADS = (
+    "omat_pbe", "matpes_r2scan", "mp_pbe_refit_add",
+    "omol", "spice_wB97M", "oc20_usemppbe",
+)
+_MACE_HEAD_CHOICES = {
+    "mh-1": _MACE_MH1_HEADS,
+    "mh-0": (*_MACE_MH1_HEADS, "rgd1_b3lyp"),
+}
+
+
+def get_mace_head_choices(model: str) -> Tuple[str, ...]:
+    """Published heads for built-in multi-head aliases; no model download."""
+    return _MACE_HEAD_CHOICES.get(str(model).strip(), ())
+
+
 _MACE_DEFAULT_HEADS = {
     "mh-1": "omat_pbe",
 }

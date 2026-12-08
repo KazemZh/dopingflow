@@ -100,18 +100,28 @@ def mace_model_input(label: str, current_model: str, *, key: str) -> str:
     return custom_model
 
 
-def mace_head_input(label: str, current_task: str, *, key: str) -> str:
-    return st.text_input(
-        label,
-        value=str(current_task).strip(),
-        key=key,
-        placeholder="Optional, e.g. omat_pbe for mh-1",
-        help=(
-            "Optional MACE multi-head model head. Leave blank to use a compatible "
-            "dopingflow default; mh-1 resolves to omat_pbe. Stored in the existing "
-            "task parameter."
-        ),
-    ).strip()
+def mace_head_input(label: str, current_task: str, *, model: str, key: str) -> str:
+    from dopingflow.ml_backends import get_mace_head_choices
+
+    current_task = str(current_task).strip()
+    heads = get_mace_head_choices(model)
+    if heads:
+        # Keep a saved historical value visible rather than silently changing
+        # its Hamiltonian; the current release list is otherwise authoritative.
+        options = list(heads)
+        if current_task and current_task not in options:
+            st.warning(f"Saved head {current_task!r} is not in the published {model} head list. Verify the checkpoint or select a listed head.")
+            options.append(current_task)
+        return st.selectbox(
+            label, options, index=options.index(current_task) if current_task in options else 0,
+            key=f"{key}_{model}", help="Select the head of the chosen MACE checkpoint.",
+        )
+    if model in available_mace_models():
+        st.selectbox(label, ["Not required (single-head model)"], disabled=True, key=f"{key}_{model}")
+        return ""
+    # Custom checkpoints have no universal head catalogue.
+    return st.text_input(label, value=current_task, key=f"{key}_custom_head",
+                         help="Custom checkpoint only: enter its head if needed.").strip()
 
 
 def run_command(cmd: list[str], cwd: Path, log_path: Path) -> int:
@@ -549,6 +559,7 @@ if tab == "Input Builder":
                 cfg_edit["references"]["task"] = mace_head_input(
                     "MACE head (optional)",
                     cfg_edit["references"].get("task", ""),
+                    model=cfg_edit["references"]["model"],
                     key="references_task_mace",
                 )
             else:
@@ -1243,6 +1254,7 @@ if tab == "Input Builder":
                 cfg_edit["scan"]["task"] = mace_head_input(
                     "MACE head (optional)",
                     cfg_edit["scan"].get("task", ""),
+                    model=cfg_edit["scan"]["model"],
                     key="scan_task_mace",
                 )
 
@@ -1731,6 +1743,7 @@ if tab == "Input Builder":
                 cfg_edit["relax"]["task"] = mace_head_input(
                     "MACE head (optional)",
                     cfg_edit["relax"].get("task", ""),
+                    model=cfg_edit["relax"]["model"],
                     key="relax_task_mace",
                 )
             else:
@@ -3017,7 +3030,7 @@ if tab == "Input Builder":
         vac["gpu_id"] = int(c3.number_input("GPU id", min_value=0, value=int(vac.get("gpu_id", 0)), key="vac_gpu"))
         if vac["backend"] == "mace":
             vac["model"] = mace_model_input("Model", vac.get("model", "small"), key="vac_model")
-            vac["task"] = mace_head_input("Task/head", vac.get("task", ""), key="vac_task")
+            vac["task"] = mace_head_input("Task/head", vac.get("task", ""), model=vac["model"], key="vac_task")
         elif vac["backend"] == "uma":
             current_model = str(vac.get("model", "uma-s-1p2"))
             if current_model not in UMA_MODEL_CHOICES:

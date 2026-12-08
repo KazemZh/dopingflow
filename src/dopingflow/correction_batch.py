@@ -249,15 +249,81 @@ def correction_application(model, structure: Structure, states_path: Path | None
     return apply_energy_correction(model, structure.composition.element_composition, structure=structure)
 
 
+STRUCTURE_SUFFIXES = {".vasp", ".poscar", ".cif", ".xyz", ".extxyz", ".traj"}
+
+
+def discover_directory_targets(directory: Path) -> list[dict[str, Any]]:
+    """One structure per file, optional matching scalar energy / metadata file.
+
+    A plain energy file holds exactly one finite number in eV per whole cell.
+    Never infer a number from an arbitrary calculation log.
+    """
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Structures directory not found: {directory}")
+    structures = sorted(p for p in directory.iterdir() if p.is_file() and
+                        (p.name.upper() == "POSCAR" or p.suffix.lower() in STRUCTURE_SUFFIXES))
+    if not structures:
+        raise ValueError(f"No supported structure files in {directory}")
+    rows = []
+    stems = [p.stem for p in structures]
+    for path in structures:
+        sid = path.stem
+        row = {"structure_id": sid if stems.count(sid) == 1 else path.name,
+               "structure_path": str(path.resolve()), "energy_total_eV": ""}
+        rows.append(row)
+        try:
+            # Accept both CeO2.energy and CeO2.vasp.energy (also .txt).
+            candidates = set()
+            for base in (path.stem, path.name):
+                for suffix in (".energy", ".txt", ".energy.txt", ".energy.json"):
+                    candidate = directory / (base + suffix)
+                    if candidate.is_file():
+                        candidates.add(candidate)
+            if len(candidates) > 1:
+                raise ValueError("Multiple matching energy files: " + ", ".join(sorted(p.name for p in candidates)))
+            if candidates:
+                energy_path = next(iter(candidates))
+                if stems.count(sid) > 1 and energy_path.name.startswith(sid + ".") and not energy_path.name.startswith(path.name + "."):
+                    raise ValueError("Ambiguous shared basename; use the full structure filename for each energy file")
+                sha = _sha(energy_path)
+                if energy_path.name.endswith(".energy.json"):
+                    data = _json(energy_path)
+                    if not isinstance(data, dict):
+                        raise ValueError("Energy JSON must be an object")
+                    row["energy_total_eV"] = str(_number(data["energy_total_eV"], "Total energy"))
+                    for key in ("structure_sha256", "backend", "model", "task", "backend_package",
+                                "backend_package_version", "model_checkpoint_sha256", "frame"):
+                        if data.get(key) is not None:
+                            row[key] = str(data[key])
+                else:
+                    value = energy_path.read_text(encoding="utf-8-sig").strip()
+                    row["energy_total_eV"] = str(_number(value, "Total energy"))
+                if _sha(energy_path) != sha:
+                    raise ValueError("Energy file changed while being read")
+                row.update(energy_source=str(energy_path.resolve()), energy_source_sha256=sha)
+            elif path.suffix.lower() not in {".xyz", ".extxyz", ".traj"}:
+                raise ValueError(f"Missing energy file; expected {sid}.energy or {sid}.txt")
+            states = directory / (path.stem + ".oxidation_states.json")
+            if states.is_file():
+                if stems.count(sid) > 1:
+                    raise ValueError("Ambiguous oxidation state file for shared basename")
+                row["oxidation_states_path"] = str(states.resolve())
+        except Exception as exc:
+            row["import_error"] = str(exc)
+    return rows
+
+
 def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
     cfg = raw.get("energy_correction_batch", {})
-    if not cfg.get("manifest"):
-        raise ValueError("[energy_correction_batch].manifest is required")
+    directory_mode = bool(cfg.get("structures_dir"))
+    if not directory_mode and not cfg.get("manifest"):
+        raise ValueError("[energy_correction_batch].structures_dir or manifest is required")
     methods = tuple(str(x).lower() for x in cfg.get("methods", FAMILIES))
     if not methods or len(set(methods)) != len(methods) or any(x not in FAMILIES for x in methods):
         raise ValueError("methods must be a nonempty unique list of m0, m1, cce")
     root = root.resolve()
-    manifest = _path(root, cfg["manifest"])
+    manifest = None if directory_mode else _path(root, cfg["manifest"])
+    source_dir = _path(root, cfg["structures_dir"]) if directory_mode else manifest.parent
     out = _path(root, cfg.get("output_dir", "energy_correction_batch"))
     ref = _json(root / REFERENCE_FILE)
     validate_reference_energy_provenance(ref)
@@ -276,12 +342,15 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                 root, ref, family, cfg.get("model_paths", {}).get(family))
         except Exception as exc:
             model_info[family] = {"error": str(exc)}
-    manifest_sha = _sha(manifest)
-    with manifest.open(newline="", encoding="utf-8-sig") as handle:
-        reader = csv.DictReader(handle)
-        if not {"structure_id", "structure_path"}.issubset(reader.fieldnames or []):
-            raise ValueError("Manifest requires structure_id and structure_path")
-        entries = list(reader)
+    manifest_sha = _sha(manifest) if manifest else None
+    if directory_mode:
+        entries = discover_directory_targets(source_dir)
+    else:
+        with manifest.open(newline="", encoding="utf-8-sig") as handle:
+            reader = csv.DictReader(handle)
+            if not {"structure_id", "structure_path"}.issubset(reader.fieldnames or []):
+                raise ValueError("Manifest requires structure_id and structure_path")
+            entries = list(reader)
     ids = [str(row.get("structure_id") or "").strip() for row in entries]
     if not ids or any(not x for x in ids) or len(set(ids)) != len(ids):
         raise ValueError("Manifest must contain nonempty unique structure IDs")
@@ -291,7 +360,13 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                   "frame": row.get("frame") or "", "status": "ok"}
         rows[sid] = result
         try:
-            path = _path(manifest.parent, row["structure_path"])
+            if row.get("import_error"):
+                raise ValueError(row["import_error"])
+            if row.get("energy_source"):
+                result.update(energy_source=row["energy_source"], energy_source_sha256=row["energy_source_sha256"])
+                if _sha(Path(row["energy_source"])) != row["energy_source_sha256"]:
+                    raise ValueError("Energy file changed after directory discovery")
+            path = _path(source_dir, row["structure_path"])
             sha = _sha(path)
             metadata = dict(defaults)
             metadata.update({k: v for k, v in row.items() if v not in (None, "")})
@@ -303,7 +378,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             n_atoms = len(structure)
             parent = (row.get("parent_id") or cfg.get("parent_id") or "").strip()
             states = row.get("oxidation_states_path") or ""
-            states_path = _path(manifest.parent, states) if states else None
+            states_path = _path(source_dir, states) if states else None
             n_cations = sum(v for k, v in counts.items() if k != "O")
             result.update(structure_path=str(path), structure_sha256=sha, provenance=binding,
                           formula=structure.composition.reduced_formula, n_atoms=n_atoms,
@@ -392,7 +467,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                     result[family+"_vacancy_eV_per_vacancy"] = (raw_v+reaction.correction_eV)/n
         except Exception as exc:
             result.update(vacancy_status="error", vacancy_error=str(exc))
-    if _sha(manifest) != manifest_sha:
+    if manifest and _sha(manifest) != manifest_sha:
         raise ValueError("Manifest changed during batch processing")
     output_rows = list(rows.values())
     out.mkdir(parents=True, exist_ok=True)
@@ -404,6 +479,8 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         writer.writerows(output_rows)
     _write_json(out / "corrected_energies.json", {
         "reference_hash": content_hash(ref), "manifest_sha256": manifest_sha,
+        "structures_dir": str(source_dir) if directory_mode else None,
+        "directory_input_hash": content_hash(entries) if directory_mode else None,
         "backend_signature": signature, "models": model_info,
         "elemental_energies_eV_per_atom": elements, "mu_O_eV": mu_o,
         "delta_mu_O_eV": delta_mu, "rows": output_rows,

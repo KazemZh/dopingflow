@@ -142,3 +142,42 @@ def test_ceria_batch_three_families_and_reaction_covariance(tmp_path, monkeypatc
     assert bad["status"] == "error"
     with output.open() as handle:
         assert len(list(csv.DictReader(handle))) == 3
+
+
+def test_directory_matching_energy_files(tmp_path):
+    import json
+    from dopingflow.correction_batch import discover_directory_targets
+
+    for name in ("Ce32O64.vasp", "Ce32O63.POSCAR", "missing.cif", "bad.vasp", "ambiguous.vasp", "stored.extxyz"):
+        (tmp_path / name).write_text("geometry")
+    (tmp_path / "Ce32O64.energy").write_text("-1500.0\n")
+    (tmp_path / "Ce32O63.POSCAR.txt").write_text("-1490.5")
+    (tmp_path / "Ce32O63.oxidation_states.json").write_text("[]")
+    (tmp_path / "bad.energy").write_text("not a number")
+    (tmp_path / "ambiguous.energy").write_text("-1")
+    (tmp_path / "ambiguous.txt").write_text("-2")
+    rows = {r["structure_id"]: r for r in discover_directory_targets(tmp_path)}
+    assert rows["Ce32O64"]["energy_total_eV"] == "-1500.0"
+    assert rows["Ce32O63"]["energy_total_eV"] == "-1490.5"
+    assert rows["Ce32O63"]["oxidation_states_path"].endswith(".json")
+    assert rows["Ce32O64"]["energy_source_sha256"]
+    assert "Missing energy" in rows["missing"]["import_error"]
+    assert "import_error" in rows["bad"]
+    assert "Multiple" in rows["ambiguous"]["import_error"]
+    assert rows["stored"]["energy_total_eV"] == ""
+    assert "import_error" not in rows["stored"]
+
+
+def test_directory_json_provenance(tmp_path):
+    import json
+    from dopingflow.correction_batch import discover_directory_targets
+    (tmp_path / "ceria.vasp").write_text("geometry")
+    (tmp_path / "ceria.energy.json").write_text(json.dumps({
+        "energy_total_eV": -123.4, "model": "mh-1", "task": "matpes_r2scan",
+        "structure_sha256": "original-hash",
+    }))
+    row = discover_directory_targets(tmp_path)[0]
+    assert row["energy_total_eV"] == "-123.4"
+    assert row["model"] == "mh-1"
+    assert row["task"] == "matpes_r2scan"
+    assert row["structure_sha256"] == "original-hash"
