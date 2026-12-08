@@ -6,7 +6,7 @@ import subprocess
 import streamlit as st
 import toml
 
-from gui_config import GRACE_MODEL_CHOICES, MACE_MODEL_CHOICES
+from gui_config import GRACE_MODEL_CHOICES, MACE_MODEL_CHOICES, dpa_inputs
 from vacancy_staged import (
     build_staged_command,
     format_int_list,
@@ -16,10 +16,10 @@ from vacancy_staged import (
 
 
 st.set_page_config(page_title="Staged Vacancy MC", layout="wide")
-st.title("Staged Vacancy Monte Carlo: GRACE → MACE")
+st.title("Staged Vacancy Monte Carlo")
 st.caption(
     "Configure and run the two-environment vacancy workflow: joint cation/vacancy "
-    "Monte Carlo with GRACE, followed by MACE single points, relaxation, reranking, "
+    "Monte Carlo with a chosen MLFF, followed by final-backend single points, relaxation, reranking, "
     "and vacancy thermodynamics."
 )
 
@@ -37,8 +37,8 @@ else:
 vac = cfg.setdefault("vacancies", {})
 
 st.info(
-    "The staged commands intentionally run in separate environments. GRACE only needs "
-    "to be installed in the search environment; MACE only needs to be installed in the "
+    "The staged commands can run in separate environments. The search backend only needs "
+    "to be installed in the search environment; the final backend only needs to be installed in the "
     "finalize environment. Both stages use the same input.toml and, when configured, the "
     "same [vacancies].output_directory handoff tree."
 )
@@ -102,24 +102,29 @@ with st.form("staged_vacancy_config"):
     super_b = s2.number_input("supercell b", min_value=1, value=int(sc[1]), step=1)
     super_c = s3.number_input("supercell c", min_value=1, value=int(sc[2]), step=1)
 
-    st.subheader("GRACE Monte Carlo search")
+    st.subheader("Monte Carlo search calculator")
     g1, g2, g3 = st.columns(3)
     mc_backend = g1.selectbox(
         "mc_backend",
-        ["grace", "mace", "m3gnet", "uma"],
-        index=["grace", "mace", "m3gnet", "uma"].index(str(vac.get("mc_backend", "grace"))),
+        ["grace", "mace", "m3gnet", "uma", "dpa4", "dpa4c"],
+        index=["grace", "mace", "m3gnet", "uma", "dpa4", "dpa4c"].index(str(vac.get("mc_backend", "grace"))),
     )
-    current_grace_model = str(vac.get("mc_model", "GRACE-1L-OMAT"))
-    grace_options = list(GRACE_MODEL_CHOICES)
-    if current_grace_model not in grace_options:
-        grace_options = [current_grace_model, *grace_options]
-    mc_model = g2.selectbox(
-        "mc_model",
-        grace_options,
-        index=grace_options.index(current_grace_model),
-        disabled=mc_backend != "grace",
-    )
-    mc_task = g3.text_input("mc_task", value=str(vac.get("mc_task", "")))
+    if mc_backend in {"dpa4", "dpa4c"}:
+        mc_model, mc_task = dpa_inputs(
+            g2, g3, mc_backend,
+            {"backend": vac.get("mc_backend"), "model": vac.get("mc_model"), "task": vac.get("mc_task", "")},
+            "vacancy_mc_search",
+        )
+    else:
+        mc_default = {"grace": "GRACE-1L-OMAT", "mace": "small", "uma": "uma-s-1p2", "m3gnet": "default"}[mc_backend]
+        same = vac.get("mc_backend", "grace") == mc_backend
+        current_model = str(vac.get("mc_model", mc_default)) if same else mc_default
+        if mc_backend == "grace":
+            options = list(dict.fromkeys([current_model, *GRACE_MODEL_CHOICES]))
+            mc_model = g2.selectbox("mc_model", options, index=options.index(current_model), key="mc_grace_model")
+        else:
+            mc_model = g2.text_input("mc_model", value=current_model, key=f"mc_model_{mc_backend}")
+        mc_task = g3.text_input("mc_task", value=str(vac.get("mc_task", "")) if same else ("omat" if mc_backend == "uma" else ""), key=f"mc_task_{mc_backend}")
 
     g4, g5 = st.columns(2)
     mc_device = g4.selectbox(
@@ -227,24 +232,26 @@ with st.form("staged_vacancy_config"):
         step=10,
     )
 
-    st.subheader("MACE finalization")
+    st.subheader("Finalization calculator")
     m1, m2, m3 = st.columns(3)
     final_backend = m1.selectbox(
         "backend",
-        ["mace", "grace", "m3gnet", "uma"],
-        index=["mace", "grace", "m3gnet", "uma"].index(str(vac.get("backend", "mace"))),
+        ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"],
+        index=["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"].index(str(vac.get("backend", "mace"))),
     )
-    current_mace_model = str(vac.get("model", "mh-1"))
-    mace_options = list(MACE_MODEL_CHOICES)
-    if current_mace_model not in mace_options:
-        mace_options = [current_mace_model, *mace_options]
-    final_model = m2.selectbox(
-        "model",
-        mace_options,
-        index=mace_options.index(current_mace_model),
-        disabled=final_backend != "mace",
-    )
-    final_task = m3.text_input("task", value=str(vac.get("task", "matpes_r2scan")))
+    if final_backend in {"dpa4", "dpa4c"}:
+        final_model, final_task = dpa_inputs(m2, m3, final_backend, vac, "vacancy_mc_final")
+    else:
+        final_default = {"mace": "mh-1", "grace": "GRACE-1L-OMAT", "uma": "uma-s-1p2", "m3gnet": "default"}[final_backend]
+        same = vac.get("backend", "mace") == final_backend
+        current_model = str(vac.get("model", final_default)) if same else final_default
+        if final_backend == "mace":
+            options = list(dict.fromkeys([current_model, *MACE_MODEL_CHOICES]))
+            final_model = m2.selectbox("model", options, index=options.index(current_model), key="final_mace_model")
+        else:
+            final_model = m2.text_input("model", value=current_model, key=f"final_model_{final_backend}")
+        default_task = {"mace": "matpes_r2scan", "uma": "omat"}.get(final_backend, "")
+        final_task = m3.text_input("task", value=str(vac.get("task", default_task)) if same else default_task, key=f"final_task_{final_backend}")
 
     m4, m5, m6 = st.columns(3)
     final_device = m4.selectbox(

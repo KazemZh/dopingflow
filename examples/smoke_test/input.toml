@@ -35,7 +35,7 @@ seed_base = 1
 clean_outdir = true
 
 [scan]
-backend = "m3gnet"   # m3gnet | uma | mace | grace
+backend = "m3gnet"   # m3gnet | uma | mace | grace | dpa4 | dpa4c
 model = "default"    
 task = "" 
 poscar_in = "POSCAR"

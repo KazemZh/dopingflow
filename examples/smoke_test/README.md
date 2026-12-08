@@ -24,3 +24,5 @@ random_structures/<composition>/
     ranking_relax.csv
     ranking_relax_filtered.csv
 ```
+
+For DPA4 or DPA4C, see [the DeePMD calculator examples](../dpa_backends/README.md). Replace the references, scan and relax backend/model/task settings together, and select a catalogued original model, a prepared DPA4C deployment alias or a matching custom energy checkpoint.

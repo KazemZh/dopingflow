@@ -195,9 +195,11 @@ def _run_gpaw_single_point(
 
     gpw_path = workdir / str(settings.get("gpw_file", "oxidation.gpw"))
     txt_path = workdir / str(settings.get("txt_file", "gpaw.txt"))
+    from dopingflow.gpaw_xc import gpaw_xc_argument
+    xc = gpaw_xc_argument(settings.get("xc", "PBE"))
     kwargs: dict[str, Any] = {
         "mode": PW(ecut),
-        "xc": str(settings.get("xc", "PBE")),
+        "xc": xc,
         "kpts": {"size": _parse_kpts(settings), "gamma": bool(settings.get("gamma", True))},
         "occupations": FermiDirac(smearing),
         "convergence": {"density": convergence_density},
@@ -238,7 +240,7 @@ def _run_gpaw_single_point(
         "settings": {
             "mode": "pw",
             "ecut_eV": ecut,
-            "xc": str(settings.get("xc", "PBE")),
+            "xc": xc,
             "kpts": list(_parse_kpts(settings)),
             "gamma": bool(settings.get("gamma", True)),
             "smearing_eV": smearing,

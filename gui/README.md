@@ -315,7 +315,7 @@ MC command runs.
 
 The MLFF editor is backend-aware: switching backend also switches the associated
 model/task controls. M3GNet uses its default model without a head; GRACE exposes
-only GRACE checkpoints; UMA exposes UMA model + task; and MACE exposes the MACE
+only GRACE checkpoints; DPA4/DPA4C expose catalogued original checkpoints, available device-specific DPA4C exports, automatic single-task head or custom paths; UMA exposes UMA model + task; and MACE exposes the MACE
 model catalogue or a custom checkpoint, with the head field enabled only where
 relevant. Backend-specific model/task values are not reused across backends.
 
@@ -395,3 +395,70 @@ workflows keep the Sphinx guides synchronized.
 
 © 2026 Kazem Zhour
 
+
+## DPA4 / DPA4C in the GUI
+
+Use a compatible environment (the complete DPA4C CPU export was tested with
+DeePMD-kit 3.2.1.dev92+ge5a334047). From the repository root:
+
+```bash
+python -m pip install -e ".[dpa4c,gui]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
+python -m dopingflow.dpa_models --all
+python -m dopingflow.dpa_models --prepare cpu
+```
+
+For stable DPA4 only, install `.[dpa4,gui]` and use `--backend dpa4`.
+Restart Streamlit after pulling. Use the CLI commands above to download and
+prepare DPA4C originals. The MLIP Benchmarking page and all MLFF selectors
+show catalog originals and available CPU/CUDA exports.
+Existing files under `~/ML_models/DPA4C/Paper`, `OMol25`,
+`Frozen/CPU`, `Frozen/GPU`, `Compressed/CPU` and `Compressed/GPU`
+are detected; no duplicate download or export is needed. Set
+`DOPINGFLOW_DPA4C_HOME` before launching GUI/CLI for a different root.
+Use the same root in the GUI and separately launched jobs. CPU and CUDA exports must
+match the selected calculator device. Existing nonempty archives are
+reused unless regeneration is selected.
+
+Select `dpa4c` and a model entry such as
+`DPA4C-Neo-OMat24 | compressed | CPU`. The saved model value is
+`dpa4c:compressed:cpu:DPA4C-Neo-OMat24`; originals use their plain name.
+This applies to Input Builder references/scan/relax/vacancies, Staged Vacancy
+MC search/finalization, Dopant Site Preference pair/ordering MC,
+Surface Screening/Refinement, Surface Segregation, Surface Pourbaix screening,
+and Dopant Leaching. The same selection automatically applies to workflows
+using these settings, including sequential doping and reference/calibration
+calculations. No prepared archive is silently replaced with a different model.
+Custom checkpoint paths and task/head selection remain available.
+
+Electronic-property predictors remain independent. Check the original training
+domain (especially molecular charge/spin and specialized SiC weights),
+upstream licenses, and the numerical accuracy and speed of prepared archives.
+Use the same checkpoint and deployment for energy differences and corrections.
+See the [main README](../README.md#dpa4-and-dpa4c-deepmd-kit) for direct
+download, preparation, and TOML commands.
+
+In MLIP Benchmarking, map DPA4C to a compatible development environment (e.g. `dopingflow-dpa-dev`), choose the execution device, refresh the checkpoint list if necessary and add original/compressed models separately. Device-qualified archives are limited to the matching device. The existing multi-environment benchmark workflow is retained.
+
+The MLIP Benchmarking selected-model list includes numbered rows and move-up/down controls; save/run preserves the exact order. Results show peak worker RAM (MiB), sampled NVIDIA VRAM (MiB), and PyTorch peak reserved VRAM when available, with summary and scaling plots. GPU sampling may miss transient peaks; null means unavailable. Existing valid DFT caches are preserved. See [benchmark documentation](../examples/mlip_benchmark/README.md) for measurement definitions.
+
+## GPAW functional selection
+
+Use the shared **XC functional** dropdown in MLIP Benchmarking, DFT oxidation (automatic/electronic), Electronic Conductivity and Surface Pourbaix optional DFT refinement. PBE remains the default. Select r²SCAN, SCAN or another supported preset, or enter a custom GPAW/Libxc string or JSON dictionary. The selection is saved as `xc`. Imported benchmark reference labels are not changed; verify their settings before hybrid calculations. See [the GPAW functional guide](../docs/source/gpaw_functionals.rst) for requirements and cache behavior.
+
+## Molecule Preparation
+
+Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then reopen Surface Pourbaix. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
+
+## Automatic Adsorption
+
+For routine searches start here. Supply a molecule, verify the surfaces and
+calculator, then run. Inspect ranked structures and download POSCAR files.
+Use Surface Pourbaix for coverage, reservoirs and potential/pH settings.
+The separate Molecule Preparation page provides manual overrides.
+
+Choose a generator in Automatic Adsorption. DopingFlow works by default.
+For DockOnSurf, AdsorbML placement or Hybrid, run
+`python -m dopingflow.placement_worker install` once in the project environment
+and refresh the page. Select Saved ensemble to compare generators on the
+same conformers. Advanced search settings contains the optional grid and
+convergence controls. See Search convergence beneath the ranked results.

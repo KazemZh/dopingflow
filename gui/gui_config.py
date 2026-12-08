@@ -39,7 +39,7 @@ STEP_KEYS = [
 # -----------------------------
 # Shared backend / execution choices
 # -----------------------------
-BACKEND_CHOICES = ["m3gnet", "uma", "mace", "grace"]
+BACKEND_CHOICES = ["m3gnet", "uma", "mace", "grace", "dpa4", "dpa4c"]
 DEVICE_CHOICES = ["cpu", "cuda"]
 OPTIMIZER_CHOICES = ["bfgs", "lbfgs", "fire", "mdmin", "quasinewton"]
 
@@ -413,3 +413,67 @@ DEFAULTS = {
         "oxygen_standard_state_delta_mu_eV_per_O": [],
     },
 }
+
+
+def dpa_model_value(value):
+    """Preserve official model names and custom checkpoint paths."""
+    from dopingflow.dpa_models import is_dpa_model_name
+    value = str(value or "").strip()
+    return value if is_dpa_model_name(value) or value.lower().endswith((".pt", ".pt2")) else ""
+
+
+def dpa_model_input(column, backend, value, key_prefix):
+    from dopingflow.dpa_models import (default_dpa_model, get_dpa_model_choices, is_dpa_model_name,
+                                      available_dpa_deployments, deployment_spec)
+    current = dpa_model_value(value)
+    if is_dpa_model_name(current) and not is_dpa_model_name(current, backend):
+        current = ""
+    originals = get_dpa_model_choices(backend)
+    choices = (*originals, *available_dpa_deployments(backend))
+    if is_dpa_model_name(current, backend) and current not in choices:
+        choices = (*choices, current)
+    custom = "Custom checkpoint path…"
+    options = [*choices, custom]
+    selected = current if current in choices else (custom if current or not choices else default_dpa_model(backend, originals))
+    if not choices:
+        column.info("No automatic checkpoints currently listed. Use a custom local checkpoint or refresh the checkpoint catalog in MLIP Benchmarking.")
+    selected = column.selectbox(
+        f"{backend.upper()} checkpoint", options, index=options.index(selected),
+        key=f"{key_prefix}_{backend}_catalog",
+        format_func=lambda name: (f"{deployment_spec(name)[2]} | {deployment_spec(name)[0]} | {deployment_spec(name)[1].upper()}" if deployment_spec(name) else name),
+        help="Original checkpoints download on first use. Local frozen/compressed DPA4C exports appear with their device label. Choose a matching calculator device; prepare exports with python -m dopingflow.dpa_models --prepare cpu (or cuda).",
+    )
+    if selected != custom:
+        spec = deployment_spec(selected)
+        if spec:
+            column.caption(f"Prepared {spec[0]} archive for {spec[1].upper()}; select the same device below.")
+        elif backend == "dpa4c" and "OMol25" in selected:
+            column.caption("Molecular model: validate charge/spin inputs and training domain before use.")
+        elif backend == "dpa4c" and "NLH-SiC" in selected:
+            column.caption("Specialized SiC model; check species and training domain.")
+        return selected
+    return column.text_input(
+        "Custom checkpoint (.pt / .pt2)", value=current if current not in choices else "",
+        key=f"{key_prefix}_{backend}_custom",
+        help="Use a trusted local energy checkpoint. A .pt2 export must match the runtime device.",
+    ).strip()
+
+
+def dpa_head_input(column, backend, model, value, key_prefix):
+    from dopingflow.dpa_models import is_dpa_model_name
+    if is_dpa_model_name(model, backend):
+        column.selectbox("DeePMD head", ["Single task (automatic)"],
+                         key=f"{key_prefix}_{backend}_single_head", disabled=True)
+        return ""
+    return column.text_input(
+        "DeePMD head (optional)", value=str(value or ""),
+        key=f"{key_prefix}_{backend}_custom_head",
+        help="Leave blank for a single-task model; otherwise enter its exact custom head.",
+    ).strip()
+
+
+def dpa_inputs(model_column, task_column, backend, saved, key_prefix):
+    same_backend = str(saved.get("backend", "")).lower() == backend
+    model = dpa_model_input(model_column, backend, saved.get("model") if same_backend else "", key_prefix)
+    task = dpa_head_input(task_column, backend, model, saved.get("task") if same_backend else "", key_prefix)
+    return model, task

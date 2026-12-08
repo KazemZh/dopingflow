@@ -13,7 +13,7 @@ ML-Driven High-Throughput Doping Workflow for Oxide Materials
 The workflow integrates:
 
 - Structure generation and symmetry-aware enumeration
-- ML-based screening and relaxation using configurable backends (M3GNet, UMA, MACE, GRACE)
+- ML-based screening and relaxation using configurable backends (M3GNet, UMA, MACE, GRACE, DPA4, DPA4C)
 - Sequential gradual doping with stepwise relaxation and energy recomputation
 - Formation energy calculations using configurable thermodynamic reference schemes
 - Optional backend-specific formation-energy corrections fitted to experimental data
@@ -42,6 +42,8 @@ User Guide
 
    workflow_overview
    installation_and_usage
+   dpa_backends
+   gpaw_functionals
    required_inputs
    input_file
    input_file_phase_diagram

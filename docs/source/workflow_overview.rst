@@ -94,7 +94,7 @@ Stages
 2. ML-based energy screening
 
    - Evaluate single-point energies using a selected ML backend
-   - Supports: M3GNet, UMA, MACE, GRACE
+   - Supports: M3GNet, UMA, MACE, GRACE, DPA4, DPA4C
    - Exact enumeration or stochastic sampling
 
 3. Structure relaxation

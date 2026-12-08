@@ -23,6 +23,7 @@ from dopingflow.surface_staged import (
 )
 from gui_config import (
     BACKEND_CHOICES,
+    dpa_inputs,
     DEVICE_CHOICES,
     GRACE_MODEL_CHOICES,
     OPTIMIZER_CHOICES,
@@ -238,6 +239,9 @@ def _calculator_editor(
             index=UMA_TASK_CHOICES.index(current_task),
             key=f"{key_prefix}_task_uma",
         )
+    elif backend in {"dpa4", "dpa4c"}:
+        model, task = dpa_inputs(m1, m2, backend, saved, key_prefix)
+
     else:
         model = m1.text_input(
             "MACE model / checkpoint",

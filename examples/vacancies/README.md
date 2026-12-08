@@ -203,3 +203,6 @@ topk_per_vacancy_count = 3
 Run Stage 1, inspect the generated search tree, then run Stage 2. After the
 end-to-end handoff is confirmed on the target machine, restore the production
 settings.
+
+
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Choose a catalogued original model (automatic download), a prepared DPA4C deployment alias such as `dpa4c:compressed:cpu:DPA4C-Neo-OMat24` with `device = "cpu"`, or a matching custom checkpoint and preserve consistent energy references.

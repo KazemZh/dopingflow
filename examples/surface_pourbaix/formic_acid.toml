@@ -1,0 +1,46 @@
+# Supply a relaxed Pd slab. Start with a 3x3 or larger cell.
+[surface_pourbaix]
+enabled = true
+slab_files = ["slab.vasp"]
+outdir = "formic_search"
+placement_side = "top"
+state_families = ["clean"]
+max_raw_configurations_per_stoichiometry = 200
+max_arrangements_per_stoichiometry = 8
+
+[surface_pourbaix.screen]
+backend = "mace"
+model = "mh-1"
+task = "matpes_r2scan"
+device = "cpu"
+relax = true
+
+[surface_pourbaix.adsorbates.acid]
+smiles = "O=CO"
+counts = [1]
+anchors = [[0], [2], [0, 2]]
+site_types = ["ontop", "bridge"]
+heights_A = [1.9, 2.2]
+tilts_deg = [0, 30, 60, 90]
+seed = 42
+
+[surface_pourbaix.adsorbates.formate]
+smiles = "O=C[O-]"
+reference = {smiles = "O=CO"}
+counts = [1, 2]
+anchors = [[0], [2], [0, 2]]
+height_A = 2.0
+
+[surface_pourbaix.adsorbates.H]
+molecule = "H"
+reference_copies = 0
+counts = [1]
+site_types = ["ontop", "bridge", "hollow"]
+heights_A = [1.0, 1.6]
+
+[surface_pourbaix.adsorbates.CO]
+molecule = "CO"
+anchor_index = 1
+reference = {smiles = "O=CO"}
+counts = [1]
+site_types = ["ontop", "bridge", "hollow"]

@@ -119,7 +119,7 @@ def _annotate_grid_with_state_metadata(
     metadata_keys = (
         "requested_coverage_pct",
         "actual_coverage_pct",
-        "adsorbate_name", "molecule_count", "eligible_binding_sites",
+        "adsorbate_name", "molecule_count", "eligible_binding_sites", "coverage_json", "poses_json", "parents_json", "water_count",
         "actual_h_coverage_pct", "actual_co_coverage_pct",
         "requested_o_coverage_pct",
         "requested_oh_coverage_pct",
@@ -215,7 +215,7 @@ def _record_from_state(
     for key in (
         "requested_coverage_pct",
         "actual_coverage_pct",
-        "adsorbate_name", "molecule_count", "eligible_binding_sites",
+        "adsorbate_name", "molecule_count", "eligible_binding_sites", "coverage_json", "poses_json", "parents_json", "water_count",
         "actual_h_coverage_pct", "actual_co_coverage_pct",
         "requested_o_coverage_pct",
         "requested_oh_coverage_pct",
@@ -402,7 +402,10 @@ def _run_one_surface(
     target_dir = outdir / "surfaces" / target.safe_id
     records: list[dict[str, Any]] = []
 
-    for state in enumerate_surface_states(structure, cfg):
+    from itertools import chain
+    from dopingflow.molecular_search import extend_parents
+    planned = enumerate_surface_states(structure, cfg)
+    for state in chain(planned, extend_parents(structure, planned, records, cfg)):
         result = screen_state(
             state,
             cfg,
@@ -413,7 +416,11 @@ def _run_one_surface(
         record = _record_from_state(target, state, result)
         if state.get("adsorbate_name"):
             for level, values in cfg["adsorbate_mu"].items():
-                record[f"adsorbate_mu_eV_{level}"] = values.get(state["adsorbate_name"])
+                names = state.get("components") or [state["adsorbate_name"]]
+                record[f"adsorbate_mu_eV_{level}"] = (
+                    sum(values[k]*cfg["adsorbates"][k]["reference_copies"] for k in names)/len(names)
+                    if all(values.get(k) is not None for k in names) else None
+                )
         if result.get("status") == "ok":
             validation = analyze_relaxed_surface_state_path(
                 structure,
@@ -432,6 +439,9 @@ def _run_one_surface(
                     result.get("error", "ML relaxation failed")
                 ),
             }
+        if any(cfg["adsorbates"][k].get("motif_dir") for k in state.get("components",[])) and result.get("status")=="ok" and cfg["screen"]["relax"] and not result.get("converged"):
+            validation.update(pourbaix_eligible=False,state_status="unconverged",postprocess_reason="Automatic adsorption relaxation did not converge")
+        record.setdefault("water_count", 0)
         record.update(validation)
         records.append(record)
 
@@ -616,7 +626,7 @@ def run_surface_pourbaix(
             ),
             n_states=len(planned_states),
             configured_adsorbate_state_counts=json.dumps({
-                name: sum(s.get("adsorbate_name") == name for s in planned_states)
+                name: sum(name in (s.get("components") or [s.get("adsorbate_name")]) for s in planned_states)
                 for name in cfg["adsorbates"]
             }),
         ))
@@ -638,7 +648,7 @@ def run_surface_pourbaix(
     h2_ml, h2_source = (0.0, "unused")
     if cfg["needs_h2"]:
         h2_ml, h2_source = ml_reference_energy("H2", cfg, reference_calculator)
-    cfg["needs_water"] = bool(families & {"O", "OH", "H2O", "mixed-O-OH"})
+    cfg["needs_water"] = any(s["water"] for s in cfg["adsorbates"].values()) or bool(families & {"O", "OH", "H2O", "mixed-O-OH"})
     h2o_ml, h2o_source = (0.0, "unused")
     if cfg["needs_water"]:
         h2o_ml, h2o_source = ml_reference_energy("H2O", cfg, reference_calculator)

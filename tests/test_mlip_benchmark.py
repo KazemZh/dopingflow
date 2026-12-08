@@ -1,0 +1,484 @@
+import sys
+import pytest
+from dopingflow.environments import environment_command
+from dopingflow.mlip_benchmark import analyze, pareto, recommend, geometry, make_dataset
+from dopingflow.benchmark_worker import evaluate
+
+
+def test_environment(tmp_path):
+    assert environment_command({"manager":"current"},tmp_path)==[sys.executable]
+    p=tmp_path/"python"
+    p.touch()
+    assert environment_command({"manager":"venv","python":str(p)},tmp_path)==[str(p)]
+    assert environment_command({"manager":"conda","name":"mace","conda_executable":"conda"},tmp_path)[-3:]==["-n","mace","python"]
+
+
+def test_uncached_ase_evaluation():
+    from ase import Atoms
+    from ase.calculators.emt import EMT
+    a=Atoms("Cu2",positions=[[0,0,0],[2.5,0,0]])
+    calc=EMT()
+    x=evaluate(calc,a,False)
+    y=evaluate(calc,a,False)
+    assert x["energy"]==pytest.approx(y["energy"])
+    assert len(x["forces"])==2 and y["seconds"]>0
+
+
+def test_dataset_and_relative_metrics(tmp_path):
+    from ase import Atoms
+    from ase.calculators.singlepoint import SinglePointCalculator
+    from ase.io import write
+    atoms=[]
+    for i,energy in enumerate([-5.,-4.]):
+        a=Atoms("Cu2",positions=[[0,0,0],[2.5+i*.1,0,0]])
+        a.calc=SinglePointCalculator(a,energy=energy,forces=[[0.,0.,0.],[0.,0.,0.]])
+        atoms.append(a)
+    write(tmp_path/"data.extxyz",atoms)
+    ds,refs=make_dataset({"structures":"data.extxyz","dft":{"mode":"import"}},tmp_path)
+    pred={r["id"]:dict(refs[r["id"]],energy=refs[r["id"]]["energy"]+10,seconds=.1) for r in ds}
+    _,rows,_,_=analyze(ds,refs,[(dict(name="A",device="cpu"),pred)])
+    assert rows[0]["raw_energy_mae"]==pytest.approx(5000)
+    assert rows[0]["relative_energy_mae"]==pytest.approx(0)
+    assert rows[0]["relative_count"]==1
+    assert rows[0]["complete"]
+    assert recommend(rows,1,.1,"cpu")["name"]=="A"
+    assert len(pareto(rows))==1
+    del pred[ds[1]["id"]]
+    _,rows,_,_=analyze(ds,refs,[(dict(name="A",device="cpu"),pred)])
+    assert not rows[0]["complete"]
+    assert recommend(rows,1,.1,"cpu") is None
+
+
+
+def test_worker_command_and_log(tmp_path):
+    from dopingflow.environments import run_worker
+    log=tmp_path/"platform.log"
+    assert run_worker({"manager":"current"},tmp_path,"platform",[],log)==0
+    assert log.read_text().strip()
+
+
+def test_plots(tmp_path):
+    from dopingflow.mlip_benchmark import _write_csv
+    from dopingflow.benchmark_plots import export_plots
+    row=dict(name="A",device="cpu",matched=2,reference_count=2,complete=True,
+             raw_energy_mae=1.,relative_energy_mae=.1,force_rmse=.02,stress_rmse=None,median_seconds=.1)
+    _write_csv(tmp_path/"summary.csv",[row],list(row))
+    row=dict(name="A",device="cpu",structure="a",category="pristine",force_rmse=.02,dft_relative=0.,ml_relative=0.)
+    _write_csv(tmp_path/"structures.csv",[row],list(row))
+    _write_csv(tmp_path/"force_parity.csv",[dict(name="A",device="cpu",structure="a",dft=0.,ml=.01)],
+               ["name","device","structure","dft","ml"])
+    _write_csv(tmp_path/"scaling.csv",[],["name","device","atoms","seconds"])
+    export_plots(tmp_path)
+    assert (tmp_path/"plots"/"pareto_relative_energy_mae.html").is_file()
+    assert (tmp_path/"plots"/"category_heatmap.html").is_file()
+
+
+
+def test_force_only_recommendation():
+    row=dict(name="A",device="cpu",complete=True,relative_energy_mae=None,
+             raw_energy_mae=120.,force_rmse=.02,median_seconds=.1)
+    assert recommend([row],None,.1,"cpu") == row
+    assert recommend([row],25.,.1,"cpu") is None
+    assert recommend([row],None,None,"cpu") is None
+    assert recommend([row],125.,.1,"cpu","raw_energy_mae") == row
+
+
+def test_worker_result_resume(tmp_path, monkeypatch):
+    from ase import Atoms
+    from ase.calculators.emt import EMT
+    from dopingflow import benchmark_worker as w
+    import json
+    a=Atoms("Cu2",positions=[[0,0,0],[2.5,0,0]])
+    dataset=[dict(id="a",geometry=geometry(a),scaling=False)]
+    monkeypatch.setattr(w,"build",lambda job: EMT())
+    job=dict(name="A",backend="mace",device="cpu",threads=1,stress=False,
+             warmup_runs=1,timing_repeats=2,resume=True)
+    w.run(job,dataset,tmp_path)
+    first=json.loads((tmp_path/"results.json").read_text())
+    assert first["a"]["status"]=="ok"
+    assert len(first["a"]["timing_samples"])==2
+    monkeypatch.setattr(w,"evaluate",lambda *a: pytest.fail("Must reuse cached evaluation"))
+    w.run(job,dataset,tmp_path)
+    assert json.loads((tmp_path/"results.json").read_text())==first
+
+
+
+def test_timing_without_dft_and_coverage_plot(tmp_path):
+    from ase import Atoms
+    from dopingflow.mlip_benchmark import _write_csv
+    from dopingflow.benchmark_plots import figures
+    r = dict(id="a", geometry=geometry(Atoms("Cu")), scaling=False, category="bulk")
+    pred = {"a":dict(status="ok", energy=-1., forces=[[0.,0.,0.]], seconds=.12, stress=None)}
+    details, rows, scaling, force = analyze([r], {}, [(dict(name="A",device="cpu"),pred)])
+    assert rows[0]["ml_success_count"] == 1
+    assert rows[0]["median_seconds"] == .12
+    assert rows[0]["matched"] == 0
+    assert rows[0]["force_rmse"] is None
+    assert not rows[0]["complete"]
+    assert recommend(rows,None,.1,"cpu") is None
+    _write_csv(tmp_path/"summary.csv",rows,list(rows[0]))
+    _write_csv(tmp_path/"structures.csv",details,["name","device","structure","category","atoms","status","seconds","ml_energy","force_rmse","relative_error","dft_energy","dft_seconds","dft_relative","ml_relative"])
+    _write_csv(tmp_path/"scaling.csv",scaling,["name","device","atoms","seconds"])
+    _write_csv(tmp_path/"force_parity.csv",force,["name","device","structure","dft","ml"])
+    plots=figures(tmp_path)
+    assert "coverage" in plots
+    assert "median_seconds" in plots
+    assert "force_rmse" not in plots
+
+
+
+def test_status_sections_orders_latest_without_deleting_history(tmp_path):
+    import os
+    from dopingflow.mlip_benchmark import status_sections
+    probe = tmp_path / "probe_status.json"
+    run = tmp_path / "status.json"
+    probe.write_text("[]")
+    run.write_text("[]")
+    os.utime(probe, ns=(1000000000, 1000000000))
+    os.utime(run, ns=(2000000000, 2000000000))
+    assert status_sections(tmp_path) == [
+        ("Benchmark execution", run, True), ("Environment test", probe, False)]
+    os.utime(probe, ns=(3000000000, 3000000000))
+    assert status_sections(tmp_path) == [
+        ("Environment test", probe, True), ("Benchmark execution", run, False)]
+    assert probe.exists() and run.exists()
+
+
+
+def test_catalog_cards_and_multiple_variants(tmp_path):
+    from dopingflow.benchmark_catalog import (initial_cards, default_card, fallback_choices,
+                                               result_name, task_choices, validate_cards)
+    from dopingflow.mlip_benchmark import jobs
+    assert {"small", "medium", "large", "mh-1"} <= set(fallback_choices("mace"))
+    assert "matpes_r2scan" in task_choices("mace", "mh-1")
+    assert "omat" in task_choices("uma", "uma-s-1p2")
+    cards = []
+    for model in ("small", "large", "mh-1"):
+        m = dict(default_card("mace"), model=model, task="omat_pbe" if model=="mh-1" else "",
+                 devices=["cpu","cuda"])
+        m["name"] = result_name(m["backend"],m["model"],m["task"])
+        cards.append(m)
+    validate_cards(cards)
+    config = dict(models=cards,environments={"mace":{"manager":"current"}})
+    assert len(jobs(config,tmp_path)) == 6
+    assert initial_cards(config,[]) == cards
+    assert initial_cards({"models":[]},cards) == []
+    with pytest.raises(ValueError,match="Duplicate"):
+        validate_cards(cards+[cards[0]])
+    with pytest.raises(ValueError,match="at least one"):
+        validate_cards([])
+
+
+def test_dpa_catalog_id_is_not_a_local_path(tmp_path):
+    from dopingflow.mlip_benchmark import jobs
+    model = "hf:dpa4c/subdir/model.pt"
+    config = dict(models=[dict(name="DPA",backend="dpa4c",model=model)],
+                  environments={"dpa4c":{"manager":"current"}})
+    assert jobs(config,tmp_path)[0][0]["model"] == model
+
+
+
+def test_queue_expands_only_checkpoint_specific_heads_and_keeps_devices_separate():
+    from dopingflow.benchmark_catalog import add_selections, pack_queue, initial_queue
+    q, added, skipped = add_selections([], "mace", ["small","large","mh-1"],
+        {"small":[""],"large":[""],"mh-1":["omat_pbe","matpes_r2scan"]}, "mace","cpu")
+    assert added == 4 and skipped == 0
+    assert {(r["model"],r["task"]) for r in q} == {
+        ("small",""),("large",""),("mh-1","omat_pbe"),("mh-1","matpes_r2scan")}
+    q, added, skipped = add_selections(q,"mace",["small"],{"small":[""]},"mace","cpu")
+    assert (added,skipped)==(0,1)
+    q, added, skipped = add_selections(q,"mace",["small"],{"small":[""]},"mace","cuda")
+    assert added==1 and all(len(r["devices"])==1 for r in q)
+    packed=pack_queue(q)
+    assert next(r for r in packed if r["model"]=="small")["devices"]==["cpu","cuda"]
+    assert len(initial_queue({"models":packed},[]))==5
+
+
+def test_gui_single_model_picker_add_remove_and_save(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Clear all models").click().run()
+    assert not app.exception
+    checkpoint = [w for w in app.multiselect if w.label == "Checkpoint / sub-model"]
+    assert len(checkpoint)==1
+    checkpoint[0].set_value(["small","large","mh-1"]).run()
+    next(w for w in app.multiselect if w.label=="Task / head — mh-1").set_value(["omat_pbe","matpes_r2scan"]).run()
+    next(w for w in app.button if "Add model" in w.label).click().run()
+    assert not app.exception
+    assert len([w for w in app.button if w.label=="Remove"])==4
+    next(w for w in app.selectbox if w.label=="Model family").select("uma").run()
+    assert not app.exception
+    assert next(w for w in app.multiselect if w.label=="Checkpoint / sub-model").value == ["uma-s-1p2"]
+    next(w for w in app.button if "Add model" in w.label).click().run()
+    assert len([w for w in app.button if w.label=="Remove"])==5
+    [w for w in app.button if w.label=="Remove"][-1].click().run()
+    assert not app.exception
+    next(w for w in app.button if w.label=="Save configuration").click().run()
+    assert not app.exception
+    saved=toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["models"]
+    assert len(saved)==4 and all(m["backend"]=="mace" for m in saved)
+    assert all(m["devices"]==["cpu"] for m in saved)
+    assert {(m["model"],m["task"]) for m in saved}=={
+        ("small",""),("large",""),("mh-1","omat_pbe"),("mh-1","matpes_r2scan")}
+    assert any(w.label=="Run benchmark" for w in app.button)
+
+
+def test_dpa4c_benchmark_catalog_and_device_matching(tmp_path, monkeypatch):
+    from dopingflow import dpa_models as d
+    from dopingflow.benchmark_catalog import (fallback_choices, discover_choices,
+        choices_for_device, checkpoint_label, add_selections, pack_queue)
+    from dopingflow.mlip_benchmark import jobs
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    original = "DPA4C-Neo-OMat24"
+    cpu = d.deployment_alias(original, "compressed", "cpu")
+    gpu = d.deployment_alias(original, "compressed", "cuda")
+    for alias in (cpu, gpu):
+        target = d.deployment_path(alias)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"test archive")
+    choices = fallback_choices("dpa4c")
+    assert len(choices) == 42
+    assert set(discover_choices("dpa4c")) == set(choices)
+    assert original in choices_for_device(choices, "cpu")
+    assert cpu in choices_for_device(choices, "cpu")
+    assert gpu not in choices_for_device(choices, "cpu")
+    assert gpu in choices_for_device(choices, "cuda")
+    assert checkpoint_label(cpu) == "DPA4C-Neo-OMat24 | compressed | CPU"
+    queue, added, skipped = add_selections([], "dpa4c", [original, cpu],
+        {original: [""], cpu: [""]}, "dpa4c", "cpu")
+    assert (added, skipped) == (2, 0)
+    config = dict(models=pack_queue(queue), environments={"dpa4c": {"manager": "current"}})
+    assert {job["model"] for job, env in jobs(config, tmp_path)} == {original, cpu}
+    with pytest.raises(ValueError, match="targets cpu"):
+        add_selections([], "dpa4c", [cpu], {cpu: [""]}, "dpa4c", "cuda")
+    config["models"][1]["devices"] = ["cuda"]
+    with pytest.raises(ValueError, match="targets cpu"):
+        jobs(config, tmp_path)
+
+
+def test_dpa4c_benchmark_metadata_fingerprints_resolved_archive(tmp_path, monkeypatch):
+    from dopingflow import dpa_models as d
+    from dopingflow.benchmark_worker import metadata
+    import hashlib
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path))
+    alias = d.deployment_alias("DPA4C-Neo-OMat24", "compressed", "cpu")
+    path = d.deployment_path(alias)
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"first")
+    job = dict(backend="dpa4c", model=alias, device="cpu")
+    first = metadata(job)
+    assert first["checkpoint_sha"] == hashlib.sha256(b"first").hexdigest()
+    assert "dpa_models.py" in first["code"]
+    path.write_bytes(b"second")
+    assert metadata(job)["checkpoint_sha"] != first["checkpoint_sha"]
+
+
+def test_gui_dpa4c_benchmark_prepared_picker(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    from dopingflow import dpa_models as d
+    import toml
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("DOPINGFLOW_DPA4C_HOME", str(tmp_path / "models"))
+    original = "DPA4C-Neo-OMat24"
+    alias = d.deployment_alias(original, "compressed", "cpu")
+    target = d.deployment_path(alias)
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"test archive")
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Clear all models").click().run()
+    next(w for w in app.selectbox if w.label == "Model family").select("dpa4c").run()
+    assert not app.exception
+    picker = next(w for w in app.multiselect if w.label == "Checkpoint / sub-model")
+    picker.set_value([original, alias]).run()
+    assert not app.exception
+    next(w for w in app.button if "Add model" in w.label).click().run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    config = toml.load(tmp_path / "benchmark.toml")["mlip_benchmark"]
+    assert {m["model"] for m in config["models"]} == {original, alias}
+    assert all(m["devices"] == ["cpu"] for m in config["models"])
+    assert config["environments"]["dpa4c"]["name"] == "dopingflow-dpa-dev"
+
+
+def test_reorder_queue_preserves_interleaved_device_order(tmp_path):
+    from dopingflow.benchmark_catalog import (initial_queue, add_selections,
+        pack_queue, queue_order, move_entry)
+    from dopingflow.mlip_benchmark import jobs
+    queue, _, _ = add_selections([], "mace", ["small"], {"small": [""]}, "mace", "cpu")
+    queue, _, _ = add_selections(queue, "mace", ["small"], {"small": [""]}, "mace", "cuda")
+    queue, _, _ = add_selections(queue, "mace", ["large"], {"large": [""]}, "mace", "cpu")
+    queue = move_entry(queue, 2, -1)
+    assert [r["model"] for r in queue] == ["small", "large", "small"]
+    assert move_entry(queue, 0, -1) == queue
+    assert move_entry(queue, 2, 1) == queue
+    config = dict(models=pack_queue(queue), model_order=queue_order(queue),
+                  environments={"mace": {"manager": "current"}})
+    assert initial_queue(config, []) == queue
+    assert [(j["model"], j["device"]) for j, _ in jobs(config, tmp_path)] == [
+        ("small", "cpu"), ("large", "cpu"), ("small", "cuda")]
+
+
+def test_gui_move_model_preserves_order_on_save(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    ups = [w for w in app.button if w.label == "↑"]
+    downs = [w for w in app.button if w.label == "↓"]
+    assert len(ups) == len(downs) == 5
+    assert ups[0].disabled and downs[-1].disabled
+    ups[1].click().run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    cfg = toml.load(tmp_path / "benchmark.toml")["mlip_benchmark"]
+    assert [r["name"] for r in cfg["model_order"]][:2] == ["GRACE 1L", "MACE MH-1"]
+    assert [r["name"] for r in cfg["models"]][:2] == ["GRACE 1L", "MACE MH-1"]
+
+
+def test_memory_worker_retains_measurements_on_resume(tmp_path, monkeypatch):
+    import json
+    from ase import Atoms
+    from ase.calculators.emt import EMT
+    from dopingflow import benchmark_memory_worker as w
+    monkeypatch.setattr(w, "build", lambda job: EMT())
+    monkeypatch.setattr(w, "peak_ram_mib", lambda: 123.0)
+    job = dict(name="A", backend="mace", device="cpu", threads=1, stress=False,
+               warmup_runs=1, timing_repeats=2, resume=True)
+    record = dict(id="a", geometry=geometry(Atoms("Cu2", positions=[[0,0,0],[2.5,0,0]])), scaling=False)
+    w.run(job, [record], tmp_path)
+    first = json.loads((tmp_path / "results.json").read_text())
+    assert first["a"]["peak_ram_mib"] == 123.0
+    assert first["a"]["peak_gpu_mib"] is None
+    assert first["a"]["peak_torch_reserved_mib"] is None
+    assert json.loads((tmp_path / "memory.json").read_text())["peak_ram_mib"] == 123.0
+    monkeypatch.setattr(w, "evaluate", lambda *a: pytest.fail("Must reuse cached evaluation"))
+    w.run(job, [record], tmp_path)
+    assert json.loads((tmp_path / "results.json").read_text()) == first
+
+
+def test_gpu_memory_samples_only_current_pid(monkeypatch):
+    from types import SimpleNamespace
+    from dopingflow import benchmark_memory_worker as w
+    monkeypatch.setattr(w.subprocess, "run", lambda *a, **k: SimpleNamespace(
+        stdout="123, 1024\n456, 8192\n123, 512\n123, N/A\n"))
+    assert w.process_gpu_mib(123) == 1536.0
+    assert w.process_gpu_mib(789) is None
+    monkeypatch.setattr(w, "process_gpu_mib", lambda pid: 256.0)
+    monitor = w.MemoryMonitor("cuda")
+    monitor._sample()
+    monkeypatch.setattr(w, "process_gpu_mib", lambda pid: 128.0)
+    monitor._sample()
+    assert monitor.gpu_peak == 256.0
+
+
+def test_memory_summary_includes_scaling_and_missing_values():
+    from ase import Atoms
+    dataset = [dict(id="a", geometry=geometry(Atoms("Cu")), scaling=False, category="bulk"),
+               dict(id="b", geometry=geometry(Atoms("Cu2")), scaling=True, category="scaling")]
+    pred = dict(a=dict(status="ok", energy=-1., forces=[[0.,0.,0.]], seconds=.1,
+                       peak_ram_mib=100., peak_gpu_mib=None),
+                b=dict(status="ok", energy=-2., forces=[[0.,0.,0.]]*2, seconds=.2,
+                       peak_ram_mib=200., peak_gpu_mib=None))
+    details, rows, scaling, _ = analyze(dataset, {}, [(dict(name="A", device="cpu",
+        _worker_memory={"peak_ram_mib": 250.}), pred)])
+    assert rows[0]["peak_ram_mib"] == 250.
+    assert rows[0]["peak_gpu_mib"] is None
+    assert details[0]["peak_ram_mib"] == 100.
+    assert scaling[0]["peak_ram_mib"] == 200.
+
+
+def test_dft_launch_keeps_original_worker(tmp_path, monkeypatch):
+    from dopingflow import mlip_benchmark as b
+    calls = []
+    def worker(env, root, module, args, log, **kwargs):
+        calls.append(module)
+        return 0
+    monkeypatch.setattr(b, "run_worker", worker)
+    base = dict(name="A", device="cpu", gpu_id=0, threads=1)
+    b.launch(dict(base, backend="gpaw"), {"manager": "current"}, tmp_path, tmp_path, [])
+    b.launch(dict(base, backend="mace"), {"manager": "current"}, tmp_path, tmp_path, [])
+    assert calls == ["dopingflow.benchmark_worker", "dopingflow.benchmark_memory_worker"]
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("PBE", "PBE"), (" pbe ", "PBE"), ("SCAN", "MGGA_X_SCAN+MGGA_C_SCAN"),
+    ("r2scan", "MGGA_X_R2SCAN+MGGA_C_R2SCAN"),
+    ("r²SCAN", "MGGA_X_R2SCAN+MGGA_C_R2SCAN"),
+    ("MGGA_X_R2SCAN+MGGA_C_R2SCAN", "MGGA_X_R2SCAN+MGGA_C_R2SCAN"),
+    ("PBEsol", "PBEsol"), ("GGA_X_B88+GGA_C_LYP", "GGA_X_B88+GGA_C_LYP"),
+])
+def test_gpaw_xc_names(value, expected):
+    from dopingflow.gpaw_xc import normalize_xc
+    assert normalize_xc(value) == expected
+
+
+def test_gpaw_xc_hybrid_and_custom_mapping():
+    from dopingflow.gpaw_xc import gpaw_xc_argument, normalize_xc
+    assert gpaw_xc_argument("PBE0") == {"name": "PBE0", "backend": "pw"}
+    assert gpaw_xc_argument("B3LYP") == {"name": "B3LYP", "backend": "pw"}
+    assert gpaw_xc_argument("HSE06") == "HSE06"
+    assert gpaw_xc_argument({"name": "PBE", "stencil": 2}) == {"name": "PBE", "stencil": 2}
+    with pytest.raises(ValueError):
+        normalize_xc("")
+    with pytest.raises(ValueError):
+        normalize_xc({"stencil": 2})
+
+
+def test_dft_xc_cache_identity(tmp_path):
+    from dopingflow.mlip_benchmark import dft_job, _job_dir
+    from dopingflow.dft_cache import electronic_settings
+    env = {"manager": "current"}
+    config = {"dft": {"mode": "run", "xc": "PBE"}, "environments": {"dft": env}}
+    pbe, _ = dft_job(config)
+    assert pbe["dft"] == config["dft"]  # old PBE cache identity unchanged
+    config["dft"]["xc"] = "r2SCAN"
+    r2, _ = dft_job(config)
+    assert r2["dft"]["xc"] == "MGGA_X_R2SCAN+MGGA_C_R2SCAN"
+    assert _job_dir(tmp_path, pbe, env) != _job_dir(tmp_path, r2, env)
+    config["dft"]["xc"] = r2["dft"]["xc"]
+    assert dft_job(config)[0] == r2
+    assert electronic_settings({"xc": "r2SCAN"}) == electronic_settings({"xc": r2["dft"]["xc"]})
+    assert electronic_settings({"xc": "PBE"}) != electronic_settings({"xc": "r2SCAN"})
+    assert electronic_settings({})["xc"] == "PBE"
+
+
+def test_gui_gpaw_xc_selection_saved(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    monkeypatch.chdir(tmp_path)
+    app = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not app.exception
+    xc = next(w for w in app.selectbox if w.label == "GPAW XC functional")
+    assert xc.value == "PBE"
+    xc.select("MGGA_X_R2SCAN+MGGA_C_R2SCAN").run()
+    assert not app.exception
+    next(w for w in app.button if w.label == "Save configuration").click().run()
+    assert not app.exception
+    cfg = toml.load(tmp_path / "benchmark.toml")["mlip_benchmark"]
+    assert cfg["dft"]["xc"] == "MGGA_X_R2SCAN+MGGA_C_R2SCAN"
+    reloaded = AppTest.from_file(str(page), default_timeout=20).run()
+    assert not reloaded.exception
+    assert next(w for w in reloaded.selectbox if w.label == "GPAW XC functional").value == cfg["dft"]["xc"]

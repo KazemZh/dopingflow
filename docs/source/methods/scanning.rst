@@ -101,6 +101,12 @@ Supported backends include:
   - graph neural network models for atomistic simulations (if installed)
   - experimental integration
 
+- ``dpa4`` and ``dpa4c``:
+
+  - DeePMD-kit energy models via ASE, with CPU/CUDA execution
+  - official model name or local .pt/device-matched .pt2; optional custom head
+  - see :doc:`../dpa_backends`
+
 Model selection is controlled via ``[scan].model``.
 
 MACE-MH example using the existing ``[scan]`` parameters:
@@ -128,7 +134,8 @@ Notes:
   blank ``task`` with ``mh-1`` is resolved to the compatible ``omat_pbe`` head.
 - The available MACE aliases are discovered from the installed ``mace-torch``
   package. A local checkpoint path can be used instead of an alias.
-- Models are typically downloaded and cached automatically on first use.
+- Official models are downloaded and cached automatically on first use,
+  including DPA4 originals, all 40 DPA4C originals, and available DPA4C CPU/CUDA frozen/compressed aliases.
 
 +----------+-----------+--------+----------------------+------------------+
 | Backend  | Framework | GPU    | Strength             | Notes            |
@@ -140,6 +147,10 @@ Notes:
 | mace     | PyTorch   | Yes    | Fast, scalable       | Best for scan    |
 +----------+-----------+--------+----------------------+------------------+
 | grace    | PyTorch   | Yes    | Advanced GNN         | Experimental     |
++----------+-----------+--------+----------------------+------------------+
+| dpa4     | DeePMD    | Yes    | Accuracy-oriented    | Auto/custom      |
++----------+-----------+--------+----------------------+------------------+
+| dpa4c    | DeePMD    | Yes    | Throughput-oriented  | Auto/custom      |
 +----------+-----------+--------+----------------------+------------------+
 
 
@@ -268,6 +279,10 @@ Backend-specific behavior:
   - PyTorch-based (if available)
   - performance depends on model implementation
 
+- ``dpa4`` / ``dpa4c``:
+  - DeePMD-kit with PyTorch; checkpoint reused per worker
+  - use an export compatible with the runtime device
+
 Parallel execution:
 
 - CPU mode uses multiprocessing (``n_workers``)
@@ -348,3 +363,8 @@ Notes and Limitations
 
 - Sampling mode does not guarantee discovery of the global minimum but
   efficiently identifies low-energy candidates for subsequent relaxation.
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.

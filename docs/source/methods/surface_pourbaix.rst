@@ -65,7 +65,7 @@ comparison and intentionally reproduces the former height-window behavior.
 
 Adsorbate placement and lattice-O protonation have independent side controls.
 
-Surface Pourbaix groups state settings into ``coverage`` (families and percentages), ``placement`` (faces and exposed atoms), ``metal_adsorption`` (H/CO starting sites and poses), and ``sampling`` (symmetry and arrangement limits). Add one ``[surface_pourbaix.adsorbates.NAME]`` table per custom species for its geometry, coverage, binding sites, and reservoir. Existing flat inputs are accepted. Saving in the GUI writes the grouped format.
+Surface Pourbaix groups state settings into ``coverage`` (families and percentages), ``placement`` (faces and exposed atoms), ``metal_adsorption`` (H/CO starting sites and poses), and ``sampling`` (symmetry and arrangement limits). Add one ``[surface_pourbaix.adsorbates.NAME]`` table per custom species for its geometry, coverage, binding sites, and reservoir. Existing flat inputs are accepted by both the GUI and CLI. Saving in the GUI writes the grouped format using the original parameter names; when a mixed input contains both flat and grouped copies of a parameter, the explicit flat value takes precedence.
 
 ``placement_side`` selects the slab face for built-in O*, OH*, H2O*, and
 mixed O*/OH* states, H/CO states, and configured adsorbate molecules.
@@ -365,7 +365,7 @@ and ``site_types`` to select atop, bridge or hollow geometries. Coverage
 is molecules per eligible exposed atom. Check the dry-run state counts
 per molecule and facet. A missing binding element gives zero states there.
 
-Each state in a custom family contains one species at the requested coverage.
+Without counts, each state in a custom family contains one species at the requested coverage.
 All families compete together. The dedicated mixed H/CO family also samples
 simultaneous H and CO adsorption. Coverage and arrangement sampling alone do
 not enumerate molecular conformers, orientations or arbitrary mixed adlayers.
@@ -384,3 +384,299 @@ energy before these shifts. Charged solution reservoirs, independent
 electron transfers and reactions requiring several molecular reservoirs
 need a different reaction model. Check the calculator's element coverage
 and accuracy for each slab and reference molecule.
+
+
+DPA4 and DPA4C
+---------------
+
+The shared ASE calculator supports ``dpa4`` and ``dpa4c`` with a catalogued original model, a prepared DPA4C device-specific alias, or local energy
+checkpoint and optional custom head. See :doc:`../dpa_backends`. Validate the model
+for the relevant bulk references, surface configurations and molecular species
+before computing thermodynamic differences.
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.
+
+GPAW XC selection
+-----------------
+
+The shared GUI selector and TOML ``xc`` field support PBE (default), r²SCAN,
+SCAN and other compatible functionals or custom GPAW/Libxc values. The effective
+functional is included in the DFT cache identity. See :doc:`../gpaw_functionals`
+for exact names, limitations and installation requirements.
+
+Mixed molecular search on Pd
+----------------------------
+
+Install the optional SMILES reader with pip install -e ".[molecular]".
+Copy examples/surface_pourbaix/formic_acid.toml beside a prepared slab.vasp.
+Check frozen layers, vacuum, facet and calculator. In Surface Pourbaix open
+Advanced molecular settings and raw TOML to edit the example tables. Select only clean
+among built-in families to avoid duplicating H or CO. Alternatively run::
+
+    dopingflow surface-pourbaix -c formic_acid.toml --dry-run
+    dopingflow surface-pourbaix -c formic_acid.toml
+
+Search controls
+~~~~~~~~~~~~~~~
+
+* counts = [1, 2] opts a species into mixed search. Counts are molecules
+  per periodic slab. Zero is implicit. The example attempts 23 nonempty
+  compositions. Legacy percentage tables and built-in families compete
+  separately.
+* Use ASE, XYZ or SMILES. RDKit embeds up to 20 conformers by default
+  (setting conformers), using ETKDGv3, RMS pruning and MMFF when available.
+  SMILES indices follow input order with added hydrogens appended. Formal
+  charge describes geometry only. No automatic slab charging is performed.
+* anchors = [[0], [2], [0, 2]] samples either oxygen or both in the example.
+  Single anchors use outward alignment, tilts_deg, rotations_deg and a
+  random_fraction of arbitrary rotations. Pairs match periodic distances
+  within pair_tolerance_A (default 0.85), then tilt around the pair axis.
+  heights_A samples distances above the site or pair midpoint. Enable
+  relaxation. Legacy rotation_deg applies only to fixed placement.
+* The raw trial cap limits attempts per composition. The arrangement cap
+  limits distinct accepted starting coordinates. Check missing compositions.
+  There is no symmetry or relaxed-minimum deduplication in mixed search.
+* The first counts table sets coverage_seed and parent_trials (4) globally.
+  The coverage seed defaults to the placement seed (42).
+  After screening, additional candidates combine favorable relaxed prefixes
+  with single adsorbates in table order. Include count one for each species.
+  Dry runs exclude these energy-dependent trials. Set parent_trials to zero
+  to disable them.
+* In surface_state_summary.csv inspect poses_json, inherited parent poses,
+  parents_json and relaxed_contacts_json. Contacts are approximate molecular
+  and slab atom index pairs based on covalent radii. Detached or connectivity
+  changing states are excluded. Specify fragments explicitly as for formate
+  and H. coverage_json and GUI maps report molecules per exposed atom on
+  selected faces for the sampled minimum.
+
+Reservoir accounting
+~~~~~~~~~~~~~~~~~~~~
+
+Subtract reference_copies times each neutral reference (default one).
+Balance residual oxygen with water and residual hydrogen with CHE pairs.
+Negative coefficients release species. CO from formic acid releases one
+water. Formate releases one CHE pair. Formate plus H has zero net pairs.
+Set reference_copies = 0 for H, OH, O or water referenced solely to water
+and CHE. The CSV molecular potential is averaged per adsorbate and multiplied
+by total count in the grid. Water and CHE terms are applied separately.
+
+Use identical activities, corrections and level-specific energies wherever
+the same reservoir appears. The example uses isolated molecular references.
+Supply calibrated aqueous corrections before interpreting boundaries.
+Mutual reservoir equilibrium and solution speciation are not enforced.
+
+Compare larger cells, independent seeds, water arrangements and DFT
+refinements. The example does not establish model accuracy for Pd.
+Automatic reaction discovery, constant potential charging, configurational
+ensembles, hydride and oxide phase competition and kinetics are outside
+this example. Related methods include DockOnSurf (10.1021/acs.jcim.1c00256)
+and AdsorbML (10.1038/s41524-023-01121-5).
+
+Prepare conformers before choosing a slab
+------------------------------------------
+
+Open **Molecule Preparation** in the sidebar. Use the same project root
+as Surface Pourbaix. Install the molecular extra for RDKit. Each save
+updates one species in input.toml and rewrites its TOML formatting.
+Keep a copy if comments matter.
+
+1. Enter SMILES such as O=CO, upload XYZ/MOL/SDF, or enter a file path.
+   Keep coordinates preserves all XYZ frames or the first 3D MOL/SDF
+   record. Include explicit hydrogens. Use this route for externally
+   optimized geometries. No energy ranking is inferred from file order.
+2. For a new search, choose MMFF94 or UFF. RDKit generates ETKDGv3
+   geometries, including extra acidic O-H torsion seeds. Regeneration
+   takes connectivity from the first record. XYZ bond inference needs
+   the molecular charge. Prefer MOL or SMILES for ambiguous bonding.
+3. Adjust attempts, seed, energy window, maximum retained and RMSD.
+   Only converged force-field minima enter the ranking. RMSD includes
+   hydrogen by default so acid orientations remain distinguishable.
+   Energies are relative to the best sampled isolated geometry in eV.
+   Keep several plausible structures and compare independent seeds.
+4. Inspect numbered atoms in 3D and select conformers. For O=CO try
+   O0 and O2 individually and together. Set molecule counts, sites,
+   heights and angles. For formate choose neutral formic acid as the
+   reference. For atomic H choose water and CHE only.
+5. Save each species, then reopen **Surface Pourbaix**. Review built-in
+   families, slab, sampling budgets, calculator and reservoirs. Run a
+   dry run before relaxation. The advanced editor remains available.
+
+The project stores a multi-frame XYZ and a preparation JSON under
+molecular_conformers. Copy these directories with input.toml to a cluster.
+The CLI reads all frames when ensemble is true. Keep atom ordering identical.
+The first selected frame supplies the default reference geometry. Its
+energy is evaluated by the workflow calculator. Force-field screening
+energies never enter CHE. Single-molecule sampling prioritizes unseen
+frames and warns about missed ones. Mixed arrangements remain sampled.
+Check poses_json and increase the arrangement cap when needed.
+
+The manual page prepares molecular geometries. Use Automatic Adsorption
+to select an external placement generator.
+
+Automatic adsorption search
+---------------------------
+
+Start on **Automatic Adsorption** for a new molecule. The older Molecule
+Preparation page remains available for manual control. Install the molecular
+extra in the environment running the GUI. Use a project with prepared
+surface results or enter slab paths. Verify the displayed calculator and
+exposed face. Save changes to those settings in Surface Pourbaix first.
+
+Enter a species name and SMILES, upload XYZ/MOL/SDF, or provide a file path.
+For formic acid use O=CO. Choose a generator and effort and optionally try H dissociation.
+Click **Run automatic adsorption search**. This saves the project and screens
+the chosen species on each selected slab. Repeat for additional species.
+Preview saves the inputs for a later cluster run. Transfer input.toml, slabs
+and molecular_conformers together. Saving rewrites TOML formatting.
+
+For a standalone CLI example copy examples/surface_pourbaix/automatic_adsorption.toml
+to input.toml beside Pd111.vasp. Run::
+
+    dopingflow adsorption-search -c input.toml --dry-run
+    dopingflow adsorption-search -c input.toml
+    dopingflow surface-pourbaix -c input.toml
+
+The CLI searches every automatic species. Dry runs generate placements without
+loading a calculator. The GUI stores prepared ensembles. In a hand-written
+table automatic = true also accepts SMILES (MMFF94 by default), an ASE
+molecule or XYZ. For a precomputed multi-frame XYZ set ensemble = true and
+counts = [1]. Use the GUI file option Keep coordinates to preserve supplied
+structures. Automatic regeneration uses the first record and can change
+coordinates. GUI preparation tries MMFF94, UFF and finally supplied coordinates
+when available. Inspect inferred connectivity, especially for ions and radicals.
+
+Choosing a placement generator
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+DopingFlow remains the default. To enable the two optional generators
+run these commands in the same environment and account as the GUI or CLI::
+
+    python -m pip install -e ".[molecular]"
+    python -m dopingflow.placement_worker install
+
+Append dockonsurf or adsorbml to the second command to install only one.
+Repeat on a separate compute host unless the home directory is shared.
+The installer downloads pinned upstream wheels into separate directories
+under ~/.local/share/dopingflow/placement. It skips unrelated dependencies
+such as the old pymatgen version pinned by the full DockOnSurf workflow.
+The placement workers use DopingFlow's existing scientific dependencies.
+The GUI shows missing packages. A requested generator error stops the
+search. There is no silent substitution.
+
+Set generator in each automatic adsorbate table or use the GUI selector.
+
+* **native** samples single anchors and explicitly matches pairs to
+  compatible site pairs. This is useful for bidentate formate.
+* **dockonsurf** calls DockOnSurf 0.0.1 screening.ads_euler for molecules
+  and add_adsorbate for single atoms. It rotates about an atom or the
+  midpoint of a group on DopingFlow sites. A midpoint does not constrain
+  both atoms to separate sites. The default euler_points = 3 sets the
+  number of samples per Euler angle. DopingFlow handles overlap filtering,
+  optional H cleavage and relaxation. DockOnSurf job submission is unused.
+* **adsorbml** calls the Open Catalyst AdsorbateSlabConfig implementation
+  in fairchem-data-oc 1.0.2 with heuristic and random placements. It tags
+  the selected face, aligns heuristic starting anchors, samples continuous
+  random positions and uses oc_gap_A = 0.1 as the initial interstitial gap.
+  Open Catalyst chooses its own sites. A site index of -1 indicates an
+  external coordinate recorded in the pose. This option implements the
+  placement part of AdsorbML. It uses the project calculator and the
+  optional downstream DFT stage. It does not download pretrained models
+  or reproduce the complete published benchmark protocol.
+* **hybrid** interleaves all three streams under one shared budget. Both
+  optional libraries must be installed. Filtering and dissociation can
+  change the number accepted from each generator.
+
+All choices share conformer preparation, validation, ranking and coverage
+handoff. External libraries operate in short-lived processes. Only adsorbate
+coordinates are transferred back to the original slab. The selected generator
+applies to the single-molecule search. Subsequent coverage sampling still
+uses DopingFlow's parent combinations and independent placements.
+
+Use Saved ensemble to compare the same conformers. External generator results
+are separated by generator beneath motif_dir. Native paths remain unchanged.
+Re-run after changing settings. The current generator selects which retained
+motifs feed the Pourbaix calculation. Inspect ranking.csv for each trial's
+generator, package version, pose and best eligible energy so far.
+
+Search effort and convergence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* Custom accepts max_candidates instead of a preset.
+* Adaptive uses that cap and checks the best eligible energy after batches
+  of batch_size = 24 trials. After the first eligible batch, patience = 5
+  eligible batches without a cumulative improvement exceeding
+  improvement_eV = 0.01 stop the search. Empty batches do not count.
+  Dry runs report the candidate count before energy-based stopping.
+  Inspect Search convergence and compare independent seeds. A plateau
+  cannot establish a global minimum.
+* Exhaustive removes the cap for finite grids. Preview the count and check
+  available compute time and disk space. Native iterates prepared frames,
+  requested anchor groups, representative primary sites, heights_A and
+  tilts_deg. For one anchor it loops over rotations_deg. For two it tries
+  each compatible second site in the nearest periodic image and rotates
+  about the pair axis using tilts_deg. DockOnSurf traverses its Euler grid
+  for every prepared frame, center, representative site and height. When
+  single-H cleavage is enabled all admissible same-face H sites are tried.
+  Overlaps and repeated coordinates are filtered. The grid excludes
+  continuous random offsets and unlisted conformations. FAIR-Chem and
+  Hybrid include continuous random sampling and offer no Exhaustive mode.
+
+See the `DockOnSurf paper <https://doi.org/10.1021/acs.jcim.1c00256>`_,
+`AdsorbML paper <https://doi.org/10.1038/s41524-023-01121-5>`_ and
+`Open Catalyst placement code <https://github.com/facebookresearch/fairchem/tree/main/src/fairchem/data/oc>`_.
+
+Sampling and ranking
+~~~~~~~~~~~~~~~~~~~~
+
+* The native generator uses DopingFlow and RDKit. Each atom is a possible anchor. Non-H pairs
+  separated by 1.4 to 4.5 angstrom in the first conformer are candidates
+  for paired binding. Top, bridge and hollow sites come from the exposed
+  layer. Symmetry permutations reduce equivalent primary sites. Compatible
+  second sites, heights, tilts, twists, lateral offsets and random orientations are sampled.
+* Quick, Standard and Thorough cap the number of initial slab relaxations
+  at 24, 128 and 512 per species and slab. Clean and isolated references
+  are additional. Periodic overlap checks reject implausible starts.
+  Optional dissociation moves a single H from C, N, O or S to the same
+  slab. This conserves composition. A lone detached H can also be recognized
+  after relaxation when enabled. Other connectivity changes are excluded.
+  This is a limited cleavage search. It does not calculate barriers.
+* Only converged, eligible structures are ranked. The relative energy is
+  the relaxed total energy minus the lowest eligible energy for this slab
+  and composition. The electronic adsorption estimate subtracts the relaxed
+  clean slab and lowest converged isolated molecule of the same composition.
+  Missing reference convergence leaves that estimate blank. Verify isolation,
+  charge, spin and model accuracy. These energies omit solution corrections.
+* Duplicate filtering compares energies within 0.02 eV and sorted periodic
+  distances grouped by element and slab membership, clipped at 6 angstrom,
+  within 0.12 angstrom. This approximate test can merge distinct motifs or
+  retain equivalent ones. Binding labels estimate coordination from distances.
+  Inspect the structures and repeat with larger budgets and different seeds.
+* By default up to five distinct structures within 0.5 eV are kept.
+  The species and slab output directory contains ranking.csv, settings.json,
+  selected.json, retained VASP files and screening checkpoints. Rank one is
+  the lowest sampled eligible structure. Raw totals across different slabs
+  or compositions are not comparable. Re-run after changing surfaces,
+  constraints, calculator or search settings.
+
+Coverage handoff
+~~~~~~~~~~~~~~~~
+
+Open **Surface Pourbaix** and use **Coverage and coadsorption**. Select counts
+per species and review reservoirs. Keep only clean among built-in families
+when all species are supplied by the automatic search. Include intermediate
+counts for sequential parents. Single-molecule geometries are loaded from
+selected.json for the matching slab and face and screened with the current
+calculator. Higher counts combine independent placements with eligible
+relaxed parents, including slab-preserving translations where available.
+The parent budget and steric clashes limit combinations. Check actual
+coverage rows for omissions. Re-screening allows changed geometries and
+energies. Optional downstream DFT refinement uses the usual Pourbaix settings.
+
+A split H remains part of the original molecular inventory. Its coverage
+counts one parent molecule. To compete deprotonated species without that H,
+add a separate species and balance its reference. For atomic H, O, OH or
+water derived from water and CHE choose water and CHE only. The minimum
+diagram describes the sampled states under the chosen reservoirs.

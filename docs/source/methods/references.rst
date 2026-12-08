@@ -80,6 +80,10 @@ Supported backends include:
 - ``uma``
 - ``mace``
 - ``grace``
+- ``dpa4``
+- ``dpa4c``
+
+For DPA checkpoint and head selection, see :doc:`../dpa_backends`.
 
 Supported optimizers include:
 
@@ -395,3 +399,8 @@ Notes and Limitations
 - No competing phase stability analysis is performed
 - Experimental calibration selection and fitting are performed by the optional
   ``corrections-fit`` stage, not by ``refs-build``
+
+DPA4C prepared models use device-qualified aliases, for example
+``dpa4c:compressed:cpu:DPA4C-Neo-OMat24`` with ``device = "cpu"``.
+See :doc:`../dpa_backends` for downloading all 40 originals, creating
+frozen/compressed exports and choosing the matching runtime device.

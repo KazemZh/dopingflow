@@ -50,6 +50,15 @@ pip install -e ".[mace]"
 # GRACE
 pip install -e ".[grace]"
 
+# DPA4
+pip install -e ".[dpa4]"
+python -m dopingflow.dpa_models --backend dpa4
+
+# DPA4C (newer DeePMD required for paper presets and CPU compression)
+pip install -e ".[dpa4c]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
+python -m dopingflow.dpa_models --backend dpa4c
+python -m dopingflow.dpa_models --prepare cpu  # Optional: freeze + compress all 40
+
 # M3GNet
 pip install -e ".[m3gnet]"
 
@@ -594,7 +603,7 @@ use experimental formation-enthalpy information for oxygen-related calibration.
 ## Oxidation-state analysis
 
 The oxidation stage is independent of the ML potential used for structural
-relaxation. The same MACE-, UMA-, GRACE-, or M3GNet-relaxed structures can be
+relaxation. The same MACE-, UMA-, GRACE-, M3GNet-, DPA4-, or DPA4C-relaxed structures can be
 analyzed with structural, ML, DFT, or explicitly combined strategies.
 
 Available methods are:
@@ -988,7 +997,7 @@ surface, subsurface, or bulk-like.
 
 A fast calculator and a higher-fidelity calculator are configured independently.
 For example, use GRACE for the broad screen and MACE MH-1 with the matpes_r2scan
-head for refinement. Any M3GNet, UMA, MACE, or GRACE calculator accepted by the
+head for refinement. Any M3GNet, UMA, MACE, GRACE, DPA4, or DPA4C calculator accepted by the
 existing ML backend abstraction can be selected.
 
 The surface workflow now generates **one structure per natural termination**.
@@ -1070,3 +1079,184 @@ them with the doped structures' `[relax]` settings. See the
 The directory matcher checks the dataset phase against each POSCAR/CIF. It
 ignores a curated MP ID when that ID's structure conflicts with the dataset phase
 or the supplied geometry, and records a warning.
+
+
+## DPA4 and DPA4C (DeePMD-kit)
+
+Both are optional ASE energy/force/stress backends alongside M3GNet, UMA, MACE and GRACE. DPA4 prioritizes accuracy; DPA4C prioritizes throughput.
+
+### Installation
+
+Use a dedicated Python 3.11 environment. DPA4's stable runtime can be installed with `pip install -e ".[dpa4,gui]"`. For the complete DPA4C catalog and CPU compression, install a newer DeePMD build:
+
+```bash
+conda create -n dopingflow-dpa-dev python=3.11 pip -y
+conda activate dopingflow-dpa-dev
+python -m pip install -U pip
+python -m pip install -e ".[dpa4c,gui]" --pre --extra-index-url https://deepmodeling.github.io/deepmd-kit/simple
+dp --version
+dp --pt-expt freeze --help
+```
+
+Omit `gui` for headless jobs. If upgrading an existing DPA environment, clone it first if you need to keep stable v3.2.0. DeePMD-kit **3.2.1.dev92+ge5a334047** was used successfully to export all 40 CPU-compressed DPA4C archives. v3.2.0 rejects the paper models' fixed Gaussian basis (`gaussian/fix`) and lacks CPU compression and `freeze --compress`. A later compatible release may work; confirm that the freeze help lists `--compress` and test one model before production. Consult the [development installation instructions](https://github.com/deepmodeling/deepmd-kit/blob/master/doc/install/easy-install-dev.md) and hardware-specific upstream requirements.
+
+### Download the pretrained checkpoints
+
+```bash
+python -m dopingflow.dpa_models --backend dpa4    # DPA4, HF cache
+python -m dopingflow.dpa_models --backend dpa4c   # all 40 DPA4C originals + JSON
+# Or download both:
+python -m dopingflow.dpa_models --all
+```
+
+The DPA4 catalog discovers the published [DPA4-OMat24](https://huggingface.co/deepmodelingcommunity/DPA4-OMat24) weights. DPA4C uses the exact verified names in these two repositories, not the documentation-only DPA4C-OMat repository:
+
+| Source / dataset | Sizes |
+|---|---|
+| [DPA4C-Paper](https://huggingface.co/OutisLi/DPA4C-Paper): OMat24, MatPES, NLH-OMat24, NLH-SiC, OMol25, Les-OMol25, Sog-OMol25 | Nano, Mini, Neo, Air, Plus (35) |
+| [DPA4C-OMol](https://huggingface.co/deepmodelingcommunity/DPA4C-OMol): OMol25-100M-v20260820 | Nano, Mini, Neo, Air, Plus (5) |
+
+The two molecular releases are kept distinct. The LMDB dataset is not needed for inference. Check upstream model licenses and training domains. OMat24 and MatPES are materials starting points; specialized SiC and molecular variants are not universal replacements for them. OMol models may require explicit charge/spin inputs; DopingFlow does not infer a molecule's charge or spin multiplicity automatically. Do not mix model families when subtracting energies.
+
+DPA4 uses the Hugging Face cache (`HF_HOME` may point to shared storage). DPA4C uses this directory layout by default:
+
+```text
+~/ML_models/DPA4C/
+  Paper/                  # 35 .pt and JSON pairs
+  OMol25/                 # five .pt and JSON pairs
+  Frozen/CPU/             # optional uncompressed .pt2
+  Frozen/GPU/
+  Compressed/CPU/         # compressed CPU .pt2
+  Compressed/GPU/         # compressed CUDA .pt2
+  Logs/CPU/               # export logs
+  Logs/GPU/
+```
+
+If you already downloaded or exported models using this layout, DopingFlow detects and reuses them without downloading or converting again. Set `DOPINGFLOW_DPA4C_HOME` before launching the GUI or CLI to use a different local/shared directory. Manual download (equivalent for the currently verified catalog):
+
+```bash
+hf download OutisLi/DPA4C-Paper --include "*.pt" --include "*.json" --local-dir ~/ML_models/DPA4C/Paper
+hf download deepmodelingcommunity/DPA4C-OMol --include "*.pt" --include "*.json" --local-dir ~/ML_models/DPA4C/OMol25
+```
+
+Original weights can also download on first use; bulk download fetches the JSON configurations too. Run `python -m dopingflow.dpa_models --list --backend dpa4c` to list the 40 original names.
+
+### Prepare frozen and compressed models
+
+Compression tabulates radial functions and exports an inference archive; it reduces computational work, not disk size, and does not retrain the model. Keep the originals. First prepare one model for the target device, then all:
+
+```bash
+# CPU: test one model
+python -m dopingflow.dpa_models --prepare cpu --model DPA4C-Neo-OMat24
+# CPU: all 40 (existing nonempty archives are skipped)
+python -m dopingflow.dpa_models --prepare cpu --threads 4
+# Optional: uncompressed frozen CPU versions
+python -m dopingflow.dpa_models --prepare cpu --format frozen
+# On a compatible CUDA machine, export for GPU instead
+python -m dopingflow.dpa_models --prepare cuda --gpu-id 0
+```
+
+Preparation uses the current environment's DeePMD in separate subprocesses, `freeze --compress` for compressed exports, or plain freeze for uncompressed exports. It preserves original files, logs each conversion, and reports failures after processing the remaining models. `--force` regenerates existing archives; otherwise nonempty files are reused (presence is not an inference test). CPU and GPU exports are not interchangeable. Inference precision settings are kept at full float32 during export (TF32 and AMP disabled); four CPU threads are a starting point, not a performance optimum. The 40 CPU archives in the initial export occupied about 4.4 GiB; allow sufficient storage, including temporary exports. The latest upstream [freeze](https://docs.deepmodeling.com/projects/deepmd/en/latest/freeze/freeze.html), [compression](https://docs.deepmodeling.com/projects/deepmd/en/latest/freeze/compress.html), and [DPA4C](https://docs.deepmodeling.com/projects/deepmd/en/latest/model/dpa4c.html) guides explain the deployment options.
+
+Equivalent manual CPU preparation for one checkpoint:
+
+```bash
+cd ~/ML_models/DPA4C
+mkdir -p Compressed/CPU
+CUDA_VISIBLE_DEVICES="" DEVICE=cpu DP_CUDA_INFER=0 DP_TF32_INFER=0 DP_AMP_INFER=0 \
+dp --pt-expt freeze -c Paper/DPA4C-Neo-OMat24.pt \
+    -o Compressed/CPU/DPA4C-Neo-OMat24-compressed --compress
+```
+
+### Select in the GUI or TOML
+
+Launch Streamlit in the same environment. Use the CLI commands above to download and prepare models. The **MLIP Benchmarking** page and all MLFF selectors list original checkpoints and available local CPU/CUDA frozen/compressed archives. Each MLFF section uses the same checkpoint dropdown. Select `dpa4c`, then an original model or a prepared entry labelled e.g. **DPA4C-Neo-OMat24 | compressed | CPU**. Only existing prepared files are offered, and the calculator's device must match the export. An existing input retains its saved alias even if the corresponding file is absent. There is no silent fallback to a different checkpoint. Custom local .pt or .pt2 files remain supported.
+
+```toml
+[scan]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+```
+
+For the original use `model = "DPA4C-Neo-OMat24"`; for a frozen archive use `dpa4c:frozen:cpu:DPA4C-Neo-OMat24`, or replace `cpu` with `cuda` for a matching GPU archive. DPA4 continues to use e.g. `backend = "dpa4"`, `model = "DPA4-Neo-OMat24-v20260805"`. Catalogued models are single-task; leave `task` empty. For a trusted custom multi-task checkpoint supply the exact task/head. DopingFlow automatically prepares suffix-preserving paths for Hugging Face symlinks.
+
+For benchmarking, map DPA4C to a compatible development environment (for example `dopingflow-dpa-dev`), choose CPU or CUDA, then add the original and matching prepared variants as separate benchmark entries. Refresh checkpoint list in the mapped environment when needed.
+
+The shared options apply to references, screening, relaxation, sequential doping, vacancies (independent MC search and finalization), site-preference pair scans and ordering MC, surface screening/refinement, segregation, surface-state/Pourbaix screening and leaching. Formation energies, phase diagrams and CCE/composition calibration use the resulting energies. Use identical checkpoints, heads and energy conventions for directly subtracted energies; regenerate references/calibration and affected outputs when switching model or deployment. Mixed search/refinement is allowed, but do not subtract energies across models. Prefer separate processes when changing DeePMD CPU/CUDA settings.
+
+Bandgap, oxidation-state and electronic conductivity predictors remain separate methods. Validate element coverage and bulk, vacancy, slab, adsorbate and molecular energies before production: materials-only training does not guarantee accurate O2, H2, H2O or CO energies. Benchmark original vs compressed energy, forces, stress, relative defect energies and warmed-up runtime; export success alone is not evidence of accuracy or speedup.
+
+See [DPA examples](examples/dpa_backends/README.md) and [documentation](docs/source/dpa_backends.rst) for all calculator sections.
+
+## MLIP benchmarking and model selection
+
+Compare MACE, GRACE, UMA, M3GNet, DPA4/DPA4C against DFT using separate existing Conda or Python virtual environments. See [the benchmark setup and example](examples/mlip_benchmark/README.md). Run `dopingflow mlip-benchmark -c benchmark.toml` or use the MLIP Benchmarking GUI page. Move selected models up/down to set the sequential order; peak worker RAM, sampled NVIDIA VRAM and PyTorch reserved VRAM are reported in summary files and plots. Existing valid DFT caches remain reusable; older ML runs must be evaluated once to populate memory metrics.
+
+
+## GPAW DFT exchange-correlation functionals
+
+The GUI provides an **XC functional** selector in MLIP Benchmarking,
+Oxidation States (DFT automatic/electronic), Electronic Conductivity and
+Surface Pourbaix DFT refinement. PBE is the default. Choose PBEsol, RPBE,
+revPBE, LDA, BLYP, SCAN, r²SCAN, TPSS, M06-L, hybrid/nonlocal functionals,
+or enter a custom GPAW/Libxc name or advanced XC dictionary.
+
+For a new r²SCAN benchmark:
+
+```toml
+[mlip_benchmark.dft]
+mode = "run"
+backend = "gpaw"
+environment = "dft"
+xc = "r2SCAN" # equivalent to MGGA_X_R2SCAN+MGGA_C_R2SCAN
+cutoff = 600
+kpts = [4, 4, 4]
+smearing = 0.05
+```
+
+Converge the cutoff and mesh; the values are examples. Use the same `xc` key
+in `[oxidation.dft_auto]`, `[oxidation.dft_electronic]`,
+`[conductivity.dft]` and `[surface_pourbaix.dft]`. Different XC functionals
+produce distinct DFT cache identities; valid PBE caches remain reusable.
+One functional is used per benchmark run. Imported labels are not converted
+or verified by the XC selector; in hybrid mode their reference settings must
+match the new calculations. Save separate output directories for complete
+reports from different functionals.
+
+Check `gpaw info` in the mapped environment. Meta-GGA and hybrid functionals
+require compatible Libxc/PAW setups and may have property/mode limitations.
+No silent fallback to PBE is performed. See
+[the functional guide](docs/source/gpaw_functionals.rst) and
+[GPAW XC documentation](https://gpaw.readthedocs.io/documentation/xc/functionals.html).
+
+### Mixed molecular adsorption and surface Pourbaix diagrams
+
+Install `pip install -e ".[molecular]"` for optional SMILES conformers.
+The [Pd formic acid example](examples/surface_pourbaix/formic_acid.toml)
+samples single and paired anchors, mixed counts and relaxed parent combinations.
+Open **Molecule Preparation** to upload XYZ, MOL or SDF, or enter SMILES. Rank isolated conformers with MMFF94 or UFF, inspect numbered atoms in 3D, then save selected geometries and binding modes for **Surface Pourbaix**.
+See the [method and reservoir conventions](docs/source/methods/surface_pourbaix.rst)
+before interpreting the sampled minimum-energy coverage maps.
+
+### Automatic adsorption search
+
+Start in **Automatic Adsorption** with a molecule and prepared surfaces.
+DopingFlow selects conformers, proposes binding atoms and site pairs, relaxes
+placements and ranks distinct eligible structures. Optional single-H cleavage
+keeps H on the slab. Inspect or download the recommended geometry, then use
+**Surface Pourbaix → Coverage and coadsorption** to reuse retained motifs.
+Manual Molecule Preparation remains optional.
+
+See the [automatic Pd example](examples/surface_pourbaix/automatic_adsorption.toml)
+and [search and ranking conventions](docs/source/methods/surface_pourbaix.rst).
+Run `dopingflow adsorption-search -c input.toml` before the Pourbaix stage.
+
+Choose **DopingFlow**, **DockOnSurf**, **AdsorbML (FAIR-Chem placement)** or
+**Hybrid** in Automatic Adsorption. The optional libraries generate starting
+geometries. Your project calculator relaxes and ranks them. Install both with
+`python -m dopingflow.placement_worker install` after installing the molecular extra.
+Custom and Adaptive searches support larger budgets. For finite native and
+DockOnSurf grids, preview Exhaustive mode before running it.

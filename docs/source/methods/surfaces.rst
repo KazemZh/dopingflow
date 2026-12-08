@@ -122,7 +122,8 @@ Screen calculator
 
 The surface.screen section defines the fast calculator used on every generated
 slab variant. It uses the same ML backend abstraction as the bulk workflow and
-supports M3GNet, UMA, MACE, and GRACE.
+supports M3GNet, UMA, MACE, GRACE, DPA4, and DPA4C. See
+:doc:`../dpa_backends` for DeePMD checkpoint selection.
 
 Example::
 

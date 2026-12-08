@@ -39,7 +39,9 @@ DEFAULTS = {
 def electronic_settings(settings):
     from dopingflow.oxidation_dft import _parse_initial_magmoms, _parse_kpts
 
+    from dopingflow.gpaw_xc import gpaw_xc_argument
     result = {key: settings.get(key, default) for key, default in DEFAULTS.items()}
+    result["xc"] = gpaw_xc_argument(result["xc"])
     result["kpts"] = list(_parse_kpts(settings))
     result["initial_magmoms"] = _parse_initial_magmoms(settings)
     result["spinpol"] = str(result["spinpol"]).lower()

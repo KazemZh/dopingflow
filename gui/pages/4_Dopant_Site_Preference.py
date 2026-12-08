@@ -12,6 +12,7 @@ import pandas as pd
 import plotly.express as px
 import streamlit as st
 import toml
+from gui_config import dpa_model_input, dpa_head_input
 
 from dopingflow.site_preference import (
     discover_site_preference_targets,
@@ -210,16 +211,19 @@ with st.expander("Configuration & run controls", expanded=False):
         )
         pair_backend = p5.selectbox(
             "MLFF backend",
-            ["mace", "grace", "m3gnet", "uma"],
-            index=["mace", "grace", "m3gnet", "uma"].index(
+            ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"],
+            index=["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"].index(
                 str(pair_saved.get("backend", "mace")).lower()
                 if str(pair_saved.get("backend", "mace")).lower()
-                in ["mace", "grace", "m3gnet", "uma"]
+                in ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"]
                 else "mace"
             ),
         )
         p6, p7, p8 = st.columns(3)
-        pair_model = p6.text_input("Model", value=str(pair_saved.get("model", "small")))
+        if pair_backend in {"dpa4", "dpa4c"}:
+            pair_model = dpa_model_input(p6, pair_backend, pair_saved.get("model") if pair_saved.get("backend") == pair_backend else "", "pair")
+        else:
+            pair_model = p6.text_input("Model / checkpoint", value=str(pair_saved.get("model", "small")), key=f"pair_model_{pair_backend}")
         pair_device = p7.selectbox(
             "Device",
             ["cpu", "cuda"],
@@ -242,7 +246,10 @@ with st.expander("Configuration & run controls", expanded=False):
                 step=10,
             )
         )
-        pair_task = p10.text_input("Backend task (optional)", value=str(pair_saved.get("task", "")))
+        if pair_backend in {"dpa4", "dpa4c"}:
+            pair_task = dpa_head_input(p10, pair_backend, pair_model, pair_saved.get("task") if pair_saved.get("backend") == pair_backend else "", "pair")
+        else:
+            pair_task = p10.text_input("Backend task (optional)", value=str(pair_saved.get("task", "")) if pair_saved.get("backend", "mace") == pair_backend else "", key=f"pair_task_{pair_backend}")
 
     mc_saved = dict(section.get("ordering_mc", {}) or {})
     with st.expander("Finite-temperature cation-ordering Monte Carlo", expanded=False):
@@ -335,19 +342,21 @@ with st.expander("Configuration & run controls", expanded=False):
         m10, m11, m12 = st.columns(3)
         mc_backend = m10.selectbox(
             "MC MLFF backend",
-            ["mace", "grace", "m3gnet", "uma"],
-            index=["mace", "grace", "m3gnet", "uma"].index(
+            ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"],
+            index=["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"].index(
                 str(mc_saved.get("backend", "mace")).lower()
                 if str(mc_saved.get("backend", "mace")).lower()
-                in ["mace", "grace", "m3gnet", "uma"]
+                in ["mace", "grace", "m3gnet", "uma", "dpa4", "dpa4c"]
                 else "mace"
             ),
             key="site_mc_backend",
         )
-        mc_model = m11.text_input(
-            "MC model",
-            value=str(mc_saved.get("model", "small")),
-        )
+        if mc_backend in {"dpa4", "dpa4c"}:
+            mc_model = dpa_model_input(m11, mc_backend, mc_saved.get("model") if mc_saved.get("backend") == mc_backend else "", "site_mc")
+            mc_task = dpa_head_input(st, mc_backend, mc_model, mc_saved.get("task") if mc_saved.get("backend") == mc_backend else "", "site_mc")
+        else:
+            mc_model = m11.text_input("MC model / checkpoint", value=str(mc_saved.get("model", "small")), key=f"site_mc_model_{mc_backend}")
+            mc_task = st.text_input("MC task / head (optional)", value=str(mc_saved.get("task", "")) if mc_saved.get("backend", "mace") == mc_backend else "", key=f"site_mc_task_{mc_backend}")
         mc_device = m12.selectbox(
             "MC device",
             ["cpu", "cuda"],
@@ -430,6 +439,7 @@ with st.expander("Configuration & run controls", expanded=False):
                 "seed": mc_seed,
                 "backend": mc_backend,
                 "model": mc_model.strip(),
+                "task": mc_task.strip(),
                 "device": mc_device,
                 "omp_threads": mc_omp_threads,
                 "relax_best": mc_relax_best,

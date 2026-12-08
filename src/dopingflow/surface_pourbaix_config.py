@@ -15,6 +15,77 @@ from dopingflow.surface_staged import ensure_surface_ids, parse_surface_config, 
 DEFAULT_FAMILIES = ("clean", "protonated", "O", "OH", "H2O", "mixed-O-OH")
 
 
+# The GUI writes these tables while the numerical routines consume flat keys.
+# Keep the original key names so existing TOML files remain valid.
+_STATE_SETTING_GROUPS = {
+    "coverage": (
+        "state_families", "proton_coverages_pct", "o_coverages_pct",
+        "oh_coverages_pct", "h2o_coverages_pct", "mixed_coverages_pct",
+        "h_coverages_pct", "co_coverages_pct", "mixed_h_co_coverages_pct",
+    ),
+    "placement": (
+        "placement_side", "protonation_side", "host_species", "anion_species",
+        "side_target_species", "dopant_side_tie_tolerance_A", "dopant_side_fallback",
+        "surface_window_A", "surface_site_selection", "surface_layer_gap_A",
+        "max_surface_oxygen_sites", "max_surface_cation_sites",
+        "oh_bond_length_A", "adsorbate_height_A", "water_oh_bond_length_A",
+        "water_hoh_angle_deg",
+    ),
+    "metal_adsorption": (
+        "metal_site_types", "metal_min_spacing_A", "h_adsorption_height_A",
+        "co_adsorption_height_A", "co_binding_modes", "co_tilt_deg",
+        "co_orientation_limit", "co_activity", "co_free_energy_correction_eV",
+        "manual_co_energy_eV",
+    ),
+    "sampling": (
+        "symmetry_reduce", "symmetry_symprec_A", "symmetry_angle_tolerance_deg",
+        "symmetry_mapping_tolerance_A", "max_raw_configurations_per_stoichiometry",
+        "max_arrangements_per_stoichiometry",
+    ),
+}
+_STATE_SETTING_KEYS = frozenset(
+    key for keys in _STATE_SETTING_GROUPS.values() for key in keys
+)
+
+
+def unpack_state_settings(section: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize grouped or legacy flat settings without mutating the input.
+
+    Explicit flat keys take precedence in mixed inputs. Recognized state keys
+    are accepted in any of the four state tables (including early drafts of
+    the grouped format). Unknown table entries are preserved for round trips.
+    """
+    result = dict(section)
+    for group in _STATE_SETTING_GROUPS:
+        if group not in result:
+            continue
+        table = result.pop(group)
+        if not isinstance(table, Mapping):
+            raise ValueError(f"[surface_pourbaix.{group}] must be a table")
+        remaining = {}
+        for key, value in table.items():
+            if key in _STATE_SETTING_KEYS:
+                result.setdefault(key, value)
+            else:
+                remaining[key] = value
+        if remaining:
+            result[group] = remaining
+    return result
+
+
+def pack_state_settings(section: Mapping[str, Any]) -> dict[str, Any]:
+    """Write the canonical grouped TOML representation, retaining other fields."""
+    result = unpack_state_settings(section)
+    for group, keys in _STATE_SETTING_GROUPS.items():
+        table = dict(result.pop(group, {}))
+        for key in keys:
+            if key in result:
+                table[key] = result.pop(key)
+        if table:
+            result[group] = table
+    return result
+
+
 @dataclass(frozen=True)
 class SurfacePourbaixTarget:
     surface_id: str
@@ -161,7 +232,7 @@ def parse_surface_pourbaix_config(
     raw: Mapping[str, Any], root: Path | str = Path(".")
 ) -> dict[str, Any]:
     root = Path(root).expanduser().resolve()
-    section = dict(raw.get("surface_pourbaix", {}) or {})
+    section = unpack_state_settings(raw.get("surface_pourbaix", {}) or {})
     surface = dict(raw.get("surface", {}) or {})
     scan = dict(raw.get("scan", {}) or {})
     defaults = dict(
@@ -413,6 +484,8 @@ def parse_surface_pourbaix_config(
     )
     for key, value in dft_defaults.items():
         dft.setdefault(key, value)
+    from dopingflow.gpaw_xc import normalize_xc
+    dft["xc"] = normalize_xc(dft["xc"])
     dft["max_states_per_surface"] = int(dft["max_states_per_surface"])
     dft["candidate_window_eV"] = float(dft["candidate_window_eV"])
     section["dft"] = dft

@@ -874,6 +874,8 @@ Available options:
 - ``"uma"`` — FAIR-Chem universal model (requires Hugging Face access)
 - ``"mace"`` — MACE foundation models (MP, MPA, OMAT, MATPES, and MH)
 - ``"grace"`` — GRACE graph neural network models (if installed)
+- ``"dpa4"`` — DeePMD DPA4 energy model
+- ``"dpa4c"`` — DeePMD DPA4C energy model
 
 Each backend has its own supported models and execution characteristics.
 
@@ -884,7 +886,8 @@ Specifies the pretrained model variant used by the selected backend.
 
 An omitted, empty, or ``"default"`` value is normalized to a compatible model:
 ``default`` for M3GNet, ``uma-s-1p2`` for UMA, ``small`` for MACE, and
-``GRACE-1L-OMAT`` for GRACE.
+``GRACE-1L-OMAT`` for GRACE. DPA4 and DPA4C accept a catalogued original model name (automatic download), a DPA4C deployment alias such as ``dpa4c:compressed:cpu:DPA4C-Neo-OMat24``
+or a local ``.pt`` or ``.pt2`` checkpoint (choose a model explicitly in TOML). See :doc:`dpa_backends`.
 
 Behavior depends on backend:
 
@@ -950,6 +953,7 @@ Optional task specification (used only for certain backends).
   head explicitly, such as ``task = "matpes_r2scan"``, when that training
   domain and level of theory is desired.
 
+- ``dpa4``, ``dpa4c``: optional exact DeePMD multi-task head; empty for single-head.
 - ``m3gnet``, ``grace``:
   - Not used → keep empty (``""``)
 
@@ -1176,6 +1180,8 @@ Supported backends:
 - ``"uma"``
 - ``"mace"``
 - ``"grace"``
+- ``"dpa4"``
+- ``"dpa4c"``
 
 Supported optimizers:
 
@@ -1204,6 +1210,8 @@ Available options:
 - ``"uma"`` — FAIR-Chem universal model (requires Hugging Face access)
 - ``"mace"`` — MACE foundation models
 - ``"grace"`` — GRACE graph neural network models (if installed)
+- ``"dpa4"`` — DeePMD DPA4 energy model
+- ``"dpa4c"`` — DeePMD DPA4C energy model
 
 model (string, default: "default")
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1212,7 +1220,8 @@ Specifies the pretrained model variant used by the selected relaxation backend.
 
 An omitted, empty, or ``"default"`` value is normalized to a compatible model:
 ``default`` for M3GNet, ``uma-s-1p2`` for UMA, ``small`` for MACE, and
-``GRACE-1L-OMAT`` for GRACE.
+``GRACE-1L-OMAT`` for GRACE. DPA4 and DPA4C accept a catalogued original model name (automatic download), a DPA4C deployment alias such as ``dpa4c:compressed:cpu:DPA4C-Neo-OMat24``
+or a local ``.pt`` or ``.pt2`` checkpoint (choose a model explicitly in TOML). See :doc:`dpa_backends`.
 
 Behavior depends on backend:
 
@@ -1275,7 +1284,8 @@ For UMA, an omitted or empty value resolves to ``"omat"``. Allowed values are:
 For MACE, ``task`` is passed as the optional model ``head``. An omitted or empty
 value uses a compatible dopingflow default; MACE-MH-1 resolves to
 ``omat_pbe``. For
-``m3gnet`` and ``grace``, this parameter is ignored.
+``m3gnet`` and ``grace``, this parameter is ignored. For DPA4 and DPA4C,
+``task`` is the optional exact DeePMD head.
 
 relax_mode (string, default: "atoms")
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1884,6 +1894,8 @@ Available options:
 - ``"uma"``
 - ``"mace"``
 - ``"grace"``
+- ``"dpa4"``
+- ``"dpa4c"``
 
 surface_model (string, default: "default")
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

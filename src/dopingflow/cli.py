@@ -356,6 +356,16 @@ def surface_segregation_cmd(
     typer.echo(f"\nWrote surface segregation output: {output}")
 
 
+@app.command("adsorption-search")
+def adsorption_search_cmd(config: Path = typer.Option(Path("input.toml"), "-c", "--config",exists=True),
+                          dry_run: bool = typer.Option(False,"--dry-run")):
+    """Relax and rank automatic single-molecule adsorption candidates."""
+    from dopingflow.automatic_adsorption import run
+    from dopingflow.surface_pourbaix import tomllib
+    for report in run(tomllib.loads(config.read_text()),config.resolve().parent,dry_run=dry_run):
+        typer.echo(str(report))
+
+
 @app.command("surface-pourbaix")
 def surface_pourbaix_cmd(
     config: Path = typer.Option(Path("input.toml"), "-c", "--config", exists=True),
@@ -519,3 +529,25 @@ def sequential_run_cmd(
     _init(config, verbose)
     out_path = run_sequential_from_toml(config)
     typer.echo(f"\nSequential workflow finished. Output directory: {out_path}")
+
+
+@app.command("mlip-benchmark")
+def mlip_benchmark_cmd(
+    config: Path = typer.Option(Path("benchmark.toml"), "-c", "--config", exists=True),
+    probe: bool = typer.Option(False, "--probe", help="Test calculator environments without evaluating structures."),
+) -> None:
+    """Compare MLIP accuracy and speed using isolated calculator environments."""
+    from dopingflow.mlip_benchmark import run_benchmark
+    import json
+    output = run_benchmark(config, probe=probe)
+    status = json.loads((output / ("probe_status.json" if probe else "status.json")).read_text())
+    typer.echo(f"Benchmark output: {output}")
+    for row in status:
+        typer.echo(f"{row['name']} / {row['device']}: exit={row['returncode']}  {row.get('error', '')}  {row['log']}")
+    if any(row["returncode"] != 0 or row.get("incomplete", False) for row in status):
+        raise typer.Exit(1)
+    if not probe:
+        rows = json.loads((output / "summary.json").read_text())
+        if any(not row["complete"] for row in rows):
+            typer.echo("Incomplete DFT or ML coverage; review summary and worker logs.", err=True)
+            raise typer.Exit(1)

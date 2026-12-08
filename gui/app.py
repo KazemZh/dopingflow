@@ -29,6 +29,9 @@ from gui_config import (
     UMA_MODEL_CHOICES,
     UMA_TASK_CHOICES,
     GRACE_MODEL_CHOICES,
+    dpa_model_input,
+    dpa_head_input,
+    dpa_inputs,
 )
 from io_project import ProjectIndex
 from view_structure import show_structure, structure_viewer_controls
@@ -418,7 +421,7 @@ if tab == "Input Builder":
         st.divider()
         st.subheader("Backend and device")
 
-        backend_choices = ["m3gnet", "uma", "mace", "grace"]
+        backend_choices = ["m3gnet", "uma", "mace", "grace", "dpa4", "dpa4c"]
         current_backend = str(
             cfg_edit["references"].get("backend", "m3gnet")
         ).strip().lower()
@@ -460,6 +463,9 @@ if tab == "Input Builder":
             )
 
         selected_backend = cfg_edit["references"]["backend"]
+        if selected_backend in {"dpa4", "dpa4c"} and selected_backend != current_backend:
+            cfg_edit["references"]["model"] = ""
+            cfg_edit["references"]["task"] = ""
 
         # Backend-dependent model/task controls
         uma_models = ["uma-s-1p2", "uma-s-1p1", "uma-m-1p1"]
@@ -523,6 +529,9 @@ if tab == "Input Builder":
                     key="references_model_mace",
                 )
 
+            elif selected_backend in {"dpa4", "dpa4c"}:
+                cfg_edit["references"]["model"] = dpa_model_input(st, selected_backend, cfg_edit["references"].get("model"), "references")
+
             elif selected_backend == "grace":
                 current_model = str(
                     cfg_edit["references"].get("model", "GRACE-1L-OMAT")
@@ -559,6 +568,8 @@ if tab == "Input Builder":
                     model=cfg_edit["references"]["model"],
                     key="references_task_mace",
                 )
+            elif selected_backend in {"dpa4", "dpa4c"}:
+                cfg_edit["references"]["task"] = dpa_head_input(st, selected_backend, cfg_edit["references"]["model"], cfg_edit["references"].get("task"), "references")
             else:
                 cfg_edit["references"]["task"] = st.text_input(
                     "task",
@@ -1164,7 +1175,7 @@ if tab == "Input Builder":
         st.divider()
         st.subheader("Backend")
 
-        backend_choices = ["m3gnet", "uma", "mace", "grace"]
+        backend_choices = ["m3gnet", "uma", "mace", "grace", "dpa4", "dpa4c"]
         current_backend = str(cfg_edit["scan"].get("backend", DEFAULTS["scan"].get("backend", "m3gnet")))
         if current_backend not in backend_choices:
             current_backend = "m3gnet"
@@ -1181,6 +1192,9 @@ if tab == "Input Builder":
             )
 
         scan_backend = cfg_edit["scan"]["backend"]
+        if scan_backend in {"dpa4", "dpa4c"} and scan_backend != current_backend:
+            cfg_edit["scan"]["model"] = ""
+            cfg_edit["scan"]["task"] = ""
 
         with colB2:
             if scan_backend == "m3gnet":
@@ -1189,6 +1203,8 @@ if tab == "Input Builder":
                 st.info("Requires FAIR-Chem installation, Hugging Face login, and access to the gated UMA repository.")
             elif scan_backend == "mace":
                 st.info("Uses MACE foundation models. The model is loaded once and reused during scan.")
+            elif scan_backend in {"dpa4", "dpa4c"}:
+                st.info("Uses DeePMD-kit with automatic pretrained checkpoint downloads or custom paths.")
             else:
                 st.info("Uses GRACE foundation models. Task is not used.")
 
@@ -1255,6 +1271,10 @@ if tab == "Input Builder":
                     key="scan_task_mace",
                 )
 
+        elif scan_backend in {"dpa4", "dpa4c"}:
+            cfg_edit["scan"]["model"], cfg_edit["scan"]["task"] = dpa_inputs(
+                colBM, colBT, scan_backend, cfg_edit["scan"], "scan"
+            )
         else:  # grace
             grace_models = [
                 "GRACE-1L-OMAT",
@@ -1631,7 +1651,7 @@ if tab == "Input Builder":
         st.divider()
         st.subheader("Backend")
 
-        relax_backend_choices = ["m3gnet", "uma", "mace", "grace"]
+        relax_backend_choices = ["m3gnet", "uma", "mace", "grace", "dpa4", "dpa4c"]
         current_relax_backend = str(
             cfg_edit["relax"].get("backend", DEFAULTS["relax"].get("backend", "m3gnet"))
         ).strip().lower()
@@ -1647,6 +1667,9 @@ if tab == "Input Builder":
         )
 
         relax_backend = cfg_edit["relax"]["backend"]
+        if relax_backend in {"dpa4", "dpa4c"} and relax_backend != current_relax_backend:
+            cfg_edit["relax"]["model"] = ""
+            cfg_edit["relax"]["task"] = ""
 
         # Model/task choices
         uma_model_choices = ["uma-s-1p2", "uma-s-1p1", "uma-m-1p1"]
@@ -1710,6 +1733,9 @@ if tab == "Input Builder":
                     key="relax_model_mace",
                 )
 
+            elif relax_backend in {"dpa4", "dpa4c"}:
+                cfg_edit["relax"]["model"] = dpa_model_input(st, relax_backend, cfg_edit["relax"].get("model"), "relax")
+
             elif relax_backend == "grace":
                 current_model = str(cfg_edit["relax"].get("model", "GRACE-1L-OMAT")).strip()
                 if current_model in {"", "default"} or current_model not in grace_model_choices:
@@ -1743,6 +1769,8 @@ if tab == "Input Builder":
                     model=cfg_edit["relax"]["model"],
                     key="relax_task_mace",
                 )
+            elif relax_backend in {"dpa4", "dpa4c"}:
+                cfg_edit["relax"]["task"] = dpa_head_input(st, relax_backend, cfg_edit["relax"]["model"], cfg_edit["relax"].get("task"), "relax")
             else:
                 cfg_edit["relax"]["task"] = ""
                 st.text_input(
@@ -3023,6 +3051,9 @@ if tab == "Input Builder":
         if current_backend not in backend_choices:
             current_backend = defaults["backend"]
         vac["backend"] = c1.selectbox("Backend", backend_choices, index=backend_choices.index(current_backend), key="vac_backend")
+        if vac["backend"] in {"dpa4", "dpa4c"} and vac["backend"] != current_backend:
+            vac["model"] = ""
+            vac["task"] = ""
         vac["device"] = c2.selectbox("Device", CHOICES["vacancies.device"], index=CHOICES["vacancies.device"].index(vac.get("device", defaults["device"])), key="vac_device")
         vac["gpu_id"] = int(c3.number_input("GPU id", min_value=0, value=int(vac.get("gpu_id", 0)), key="vac_gpu"))
         if vac["backend"] == "mace":
@@ -3044,6 +3075,8 @@ if tab == "Input Builder":
                 "UMA task", UMA_TASK_CHOICES,
                 index=UMA_TASK_CHOICES.index(current_task), key="vac_uma_task"
             )
+        elif vac["backend"] in {"dpa4", "dpa4c"}:
+            vac["model"], vac["task"] = dpa_inputs(st, st, vac["backend"], vac, "vac")
         elif vac["backend"] == "grace":
             current_model = str(vac.get("model", "GRACE-1L-OMAT"))
             if current_model not in GRACE_MODEL_CHOICES:

@@ -1,5 +1,9 @@
 # Changelog
 
+- Automatic Adsorption now offers native, DockOnSurf, FAIR-Chem AdsorbML placement and hybrid generation, adjustable budgets, adaptive stopping, finite grid enumeration and convergence plots.
+- Added Automatic Adsorption and adsorption-search with ranked slab minima, optional single-H cleavage and coverage reuse.
+- Added Molecule Preparation with structure uploads, isolated conformer ranking, interactive selection and multi-frame transfer to Surface Pourbaix.
+- Surface Pourbaix supports optional SMILES conformers, paired anchors, mixed molecular counts, relaxed parent combinations and GUI coverage maps.
 - Reference construction now relaxes configured metal and oxide phase-diagram
   entries in either formation-reference mode and incrementally reuses entries
   whose source structures and relaxation settings are unchanged.
@@ -14,7 +18,28 @@ The format loosely follows semantic versioning.
 ---
 
 ## [Unreleased]
+### GPAW functional selection
+- Shared XC functional dropdown in MLIP Benchmarking, DFT oxidation, conductivity and Surface Pourbaix refinement; common presets, SCAN/r²SCAN aliases and custom GPAW/Libxc names/dictionaries.
+- Canonicalize effective XC for GPAW inputs and cache identities while retaining compatible PBE cache reuse; document imported-reference limitations.
+### MLIP benchmarking improvements
+- Reorder selected model/device rows using up/down controls; persist exact execution order without renaming models or changing DFT cache keys.
+- Report peak worker RSS, sampled NVIDIA process VRAM and PyTorch reserved VRAM in ML summary/structure/scaling results and plots. Separate memory-aware ML worker preserves the original DFT cache signature.
+### DPA4C deployment
+- Catalog all 40 verified DPA4C originals and reuse existing device-specific frozen/compressed archives in all MLFF selectors and MLIP Benchmarking.
+- Prepare CPU/CUDA exports with the CLI, preserving existing files and individual logs; retain the removal of the standalone DPA Model Manager.
+- Use a compatible newer DeePMD build for DPA4C; validate inference before production.
+### Removed
+- Remove the standalone DPA Model Manager GUI page and its cache-status display; retain automatic model discovery, first-use downloads, and optional CLI prefetch.
+### Fixed
+- Restore missing Surface Pourbaix state-setting pack/unpack helpers, fixing the GUI import failure and normalizing grouped and legacy flat TOML settings before calculation.
+- Prepare real suffix-preserving DPA checkpoint paths for DeePMD's internal Path.resolve(), using cached hardlinks or atomic copies instead of symbolic links to extensionless Hugging Face blobs.
+- A documentation-only DPA4C repository is now an informational skip rather than a failed bulk download; actual catalog and download errors remain visible.
+- DPA model discovery now supports actual repository filenames, including nested .pt paths; missing catalogs no longer prevent other families from downloading. Preserve Hugging Face snapshot suffixes for DeePMD inference.
+
 ### Added
+- Single-command DPA installer (`python install_dpa.py`) installs both materials checkpoint catalogs after pip completes. Standard pip extras retain first-use downloading.
+- Official versioned DPA materials checkpoint catalog, GUI model dropdowns with automatic single-task head, cached first-use downloads, and optional bulk prefetch for offline runs.
+- Optional DPA4 and DPA4C DeePMD-kit ASE backends, checkpoint/head selection in MLFF GUI pages, reference and energy-correction provenance, and configuration examples.
 - Surface Pourbaix structure comparison now mirrors the chemistry/coverage groups selected for the current interactive Pourbaix competition by default, while still allowing users to expose all calculated states for inspection.
 - Surface Pourbaix results now support interactive thermodynamic replotting from selected already-calculated chemistry/coverage groups, so users can include or exclude specific protonation/adsorbate coverages without rerunning structure calculations.
 - Surface Pourbaix now detects exposed O/cation sites from the outermost atomic layer/group by default, using a normal-direction layer-gap criterion inside the safety depth window; the former full height-window behavior remains available only as an explicit legacy mode.

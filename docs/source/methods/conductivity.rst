@@ -267,3 +267,11 @@ References
 * `AMSET scattering approach (future extension) <https://arxiv.org/abs/2008.09734>`_
 * `Polaron hopping and kinetic Monte Carlo (separate method)
   <https://arxiv.org/abs/1808.02507>`_
+
+GPAW XC selection
+-----------------
+
+The shared GUI selector and TOML ``xc`` field support PBE (default), r²SCAN,
+SCAN and other compatible functionals or custom GPAW/Libxc values. The effective
+functional is included in the DFT cache identity. See :doc:`../gpaw_functionals`
+for exact names, limitations and installation requirements.

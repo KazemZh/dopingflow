@@ -24,8 +24,10 @@ from dopingflow.surface_pourbaix_thermo import (
     build_surface_pourbaix_grid,
     summarize_stable_domains,
 )
+from dopingflow.gpaw_xc import xc_input
 from gui_config import (
     BACKEND_CHOICES,
+    dpa_inputs,
     DEVICE_CHOICES,
     GRACE_MODEL_CHOICES,
     MACE_MODEL_CHOICES,
@@ -44,8 +46,11 @@ st.caption(
 )
 
 project_root = Path(
-    st.sidebar.text_input("Project root", value=str(Path.cwd()), key="surface_pourbaix_project_root")
+    st.sidebar.text_input("Project root", value=st.session_state.get("molecular_root",str(Path.cwd())), key="surface_pourbaix_project_root")
 ).expanduser().resolve()
+st.session_state.molecular_root = str(project_root)
+st.page_link("pages/9_Automatic_Adsorption.py",label="Run automatic adsorption search")
+st.page_link("pages/9_Molecule_Preparation.py",label="Manual molecule preparation and binding overrides")
 config_path = project_root / "input.toml"
 if not config_path.exists():
     st.error(f"No input.toml found at {config_path}")
@@ -733,17 +738,57 @@ with st.expander("Configuration & run controls", expanded=True):
         help="The clean slab is always included as the reference.",
     )]
 
-    with st.expander("User-defined adsorbates", expanded=bool(saved.get("adsorbates"))):
-        st.caption("Configured molecules compete alongside the selected state families. Define one TOML table per adsorbate. Use an ASE molecule name or a local XYZ file. "
-                   "Geometry uses a local frame with +z pointing out of the slab.")
-        example = '[CO]\nmolecule = "CO"\nanchor_index = 1\ncoverages_pct = [25, 50]'
+    st.markdown("**Prepared molecules**")
+    molecules = saved.get("adsorbates", {})
+    if molecules:
+        st.dataframe([dict(species=k, geometry=v.get("xyz") or v.get("smiles") or v.get("molecule"),
+                           counts=str(v.get("counts","percentage mode")),anchors=str(v.get("anchors",v.get("anchor_index",0))))
+                      for k,v in molecules.items()],hide_index=True)
+    else:
+        st.caption("Use Automatic Adsorption to find and rank molecular binding geometries. For a molecular-only search leave built-in families unselected.")
+    with st.expander("Advanced molecular settings and raw TOML"):
         adsorbate_text = st.text_area("Adsorbate tables", value=toml.dumps(saved.get("adsorbates", {})),
-                                      placeholder=example, height=180)
+                                      height=320)
         try:
             adsorbates = toml.loads(adsorbate_text)
+            advanced = {k:v for k,v in adsorbates.items() if isinstance(v,dict) and "counts" in v}
+            if advanced:
+                first_spec = next(iter(advanced.values()))
+                seed = st.number_input("Coverage sampling seed", min_value=0,
+                                       value=int(first_spec.get("coverage_seed",first_spec.get("seed",42))))
+                parents = st.number_input("Additional parent combinations per composition", min_value=0, value=int(next(iter(advanced.values())).get("parent_trials",4)))
+                total = 1
+                for name, spec in advanced.items():
+                    spec["coverage_seed"] = int(seed)
+                    spec["parent_trials"] = int(parents)
+                    total *= len(set(spec["counts"])) + 1
+                st.info(f"{total-1} nonempty compositions per slab before geometry filtering.")
         except ValueError as exc:
             st.error(f"Invalid adsorbate TOML: {exc}")
             st.stop()
+    automatic = {k:v for k,v in adsorbates.items() if v.get("motif_dir") or v.get("automatic")}
+    if automatic:
+        st.subheader("Coverage and coadsorption")
+        st.caption("Single-molecule minima are read from Automatic Adsorption and screened again with the current calculator. Higher counts add independent placements and combinations of relaxed parents.")
+        combinations_count=1
+        for name,spec in automatic.items():
+            spec.setdefault("counts",[1])
+            a,b=st.columns(2)
+            counts=a.multiselect(f"{name} molecules per slab",sorted(set(range(1,51))|set(spec["counts"])),default=spec["counts"])
+            spec["counts"]=sorted(set(counts)|{1})
+            combinations_count*=1+len(spec["counts"])
+            choices=["Neutral molecule","Other neutral SMILES","Water and CHE only"]
+            idx=2 if spec.get("reference_copies",1)==0 else (1 if "smiles" in spec.get("reference",{}) else 0)
+            reference=b.selectbox(f"{name} reservoir",choices,index=idx)
+            if reference==choices[1]:
+                spec["reference"]={"smiles":st.text_input(f"{name} reference SMILES",spec.get("reference",{}).get("smiles","O=CO"))}
+            elif idx==1:
+                spec.pop("reference",None)
+            spec["reference_copies"]=0 if reference==choices[2] else 1
+            if spec["reference_copies"]:
+                spec["activity"]=a.number_input(f"{name} reference activity",value=float(spec.get("activity",1.)),format="%.8g")
+                spec["free_energy_correction_eV"]=b.number_input(f"{name} reference correction (eV)",value=float(spec.get("free_energy_correction_eV",0.)))
+        st.info(f"{combinations_count-1} automatic-species compositions before filtering. One molecule is always included for parent selection. Check reference consistency across species.")
     st.markdown("**Slab faces and exposed atoms**")
     s1, s2, s3, s4 = st.columns(4)
     side_options = ["dopant-nearest", "top", "bottom", "both"]
@@ -866,7 +911,8 @@ with st.expander("Configuration & run controls", expanded=True):
             "are sampled rather than choosing one arbitrarily."
         )
 
-    st.markdown("**Coverage grid (% of all eligible sites on the chosen side(s))**")
+    if set(families)-{"clean"}:
+        st.markdown("**Coverage grid (% of all eligible sites on the chosen side(s))**")
     coverage_settings = {}
     metal_settings = {}
     if set(families) & {"H", "CO", "mixed-H-CO"}:
@@ -976,7 +1022,7 @@ with st.expander("Configuration & run controls", expanded=True):
             step=1000,
         )
 
-    with st.expander("Post-relaxation chemistry validation", expanded=True):
+    with st.expander("Post-relaxation chemistry validation", expanded=False):
         st.caption(
             "The final relaxed geometry, not the generated starting label, determines "
             "whether a state enters the Pourbaix diagram. Detached O2/H2O and fragmented "
@@ -1149,6 +1195,9 @@ with st.expander("Configuration & run controls", expanded=True):
             key="surface_pourbaix_screen_task_uma",
         )
 
+    elif backend in {"dpa4", "dpa4c"}:
+        model, task = dpa_inputs(m2, m3, backend, saved_screen, "surface_pourbaix_screen")
+
     else:  # MACE
         mace_models = list(_available_mace_models())
         custom_label = "Custom checkpoint path…"
@@ -1224,6 +1273,8 @@ with st.expander("Configuration & run controls", expanded=True):
 
     st.caption(
         {
+            "dpa4": "DPA4: official pretrained checkpoint (automatic download) or custom checkpoint.",
+            "dpa4c": "DPA4C: original catalog checkpoint, local CPU/CUDA frozen/compressed export, or custom checkpoint.",
             "m3gnet": "M3GNet: fixed default pretrained model; no task/head.",
             "grace": "GRACE: choose only from GRACE checkpoints; no separate task/head.",
             "uma": "UMA: choose a UMA foundation model and its task.",
@@ -1296,6 +1347,7 @@ with st.expander("Configuration & run controls", expanded=True):
             "Refine competitive surface states with GPAW",
             value=bool(saved_dft.get("enabled", False)),
         )
+        dft_xc = xc_input(st, saved_dft.get("xc", "PBE"), key="surface_pourbaix_dft_xc")
         d1, d2, d3, d4 = st.columns(4)
         dft_execute = d1.checkbox(
             "Execute missing GPAW calculations", value=bool(saved_dft.get("execute", False))
@@ -1378,7 +1430,7 @@ with st.expander("Configuration & run controls", expanded=True):
         kpts = [3, 3, 1]
     section["dft"] = {
         **saved_dft, "enabled": dft_enabled, "execute": dft_execute,
-        "ecut_eV": float(dft_ecut), "kpts": kpts,
+        "xc": dft_xc, "ecut_eV": float(dft_ecut), "kpts": kpts,
         "candidate_window_eV": float(dft_window),
         "max_states_per_surface": int(dft_cap),
     }
@@ -1428,6 +1480,16 @@ try:
             key="surface_pourbaix_result_surface",
         )
         view = grid[grid["surface_id"].astype(str) == selected].copy()
+        if "coverage_json" in view:
+            fractions = view.coverage_json.fillna("{}").map(lambda x: json.loads(x or "{}"))
+            species = sorted(set().union(*(d.keys() for d in fractions)))
+            if species:
+                with st.expander("Molecular coverage of the predicted minimum"):
+                    species_name = st.selectbox("Configured species", species)
+                    matrix = view.assign(ML=fractions.map(lambda d:d.get(species_name,0))).pivot_table(
+                        index="applied_potential_V",columns="pH",values="ML")
+                    st.plotly_chart(px.imshow(matrix,origin="lower",aspect="auto",labels={"color":"ML"}))
+                    st.caption("Counts per exposed atom for molecular search states. Other families are shown as zero.")
 
         result_tabs = st.tabs(
             [

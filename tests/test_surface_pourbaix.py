@@ -902,3 +902,96 @@ def test_parallel_surface_worker_count_must_be_positive(tmp_path) -> None:
             },
             tmp_path,
         )
+
+
+def test_grouped_state_settings_roundtrip_and_parser(tmp_path):
+    import copy
+    from dopingflow.surface_pourbaix_config import (
+        pack_state_settings, unpack_state_settings, parse_surface_pourbaix_config,
+    )
+    flat = {
+        "enabled": True,
+        "slab_files": ["Pd.vasp"],
+        "state_families": ["clean", "H", "CO", "mixed-H-CO"],
+        "h_coverages_pct": [25, 50],
+        "co_coverages_pct": [25],
+        "mixed_h_co_coverages_pct": [[25, 25]],
+        "placement_side": "top",
+        "protonation_side": "both",
+        "metal_site_types": ["ontop", "bridge"],
+        "co_binding_modes": ["C-down", "side-on"],
+        "co_orientation_limit": 3,
+        "co_activity": 0.1,
+        "symmetry_reduce": False,
+        "max_arrangements_per_stoichiometry": 2,
+        "screen": {"backend": "mace", "model": "mh-1", "task": "matpes_r2scan"},
+        "adsorbates": {},
+        "pH_min": 0.0,
+        "pH_max": 14.0,
+    }
+    original = copy.deepcopy(flat)
+    grouped = pack_state_settings(flat)
+    assert grouped["coverage"]["state_families"] == flat["state_families"]
+    assert grouped["placement"]["placement_side"] == "top"
+    assert grouped["metal_adsorption"]["co_binding_modes"] == ["C-down", "side-on"]
+    assert grouped["sampling"]["max_arrangements_per_stoichiometry"] == 2
+    assert "state_families" not in grouped
+    assert unpack_state_settings(grouped) == flat == original
+    assert pack_state_settings(grouped) == grouped
+    legacy_cfg = parse_surface_pourbaix_config({"surface_pourbaix": flat}, tmp_path)
+    grouped_cfg = parse_surface_pourbaix_config({"surface_pourbaix": grouped}, tmp_path)
+    assert grouped_cfg == legacy_cfg
+    assert grouped_cfg["state_families"] == flat["state_families"]
+
+
+def test_mixed_state_settings_preserve_flat_overrides_and_other_tables():
+    from dopingflow.surface_pourbaix_config import pack_state_settings, unpack_state_settings
+    mixed = {
+        "coverage": {"h_coverages_pct": [25], "future_option": True},
+        "metal_adsorption": {"co_coverages_pct": [50]},
+        "h_coverages_pct": [75],
+        "adsorbates": {"CO": {"molecule": "CO"}},
+        "screen": {"backend": "dpa4", "model": "DPA4-Nano-OMat24-v20260805"},
+    }
+    flat = unpack_state_settings(mixed)
+    assert flat["h_coverages_pct"] == [75]
+    assert flat["co_coverages_pct"] == [50]
+    packed = pack_state_settings(mixed)
+    assert packed["coverage"] == {
+        "future_option": True, "h_coverages_pct": [75], "co_coverages_pct": [50],
+    }
+    assert packed["screen"] == mixed["screen"]
+    assert packed["adsorbates"] == mixed["adsorbates"]
+    assert unpack_state_settings(packed) == flat
+
+
+def test_grouped_state_settings_toml_serialization(tmp_path):
+    from dopingflow.surface_pourbaix_config import pack_state_settings, unpack_state_settings
+    from dopingflow import surface_pourbaix as pb
+    flat = {
+        "state_families": ["clean", "H", "CO"],
+        "h_coverages_pct": [25, 50],
+        "placement_side": "top",
+        "metal_site_types": ["ontop"],
+        "symmetry_reduce": True,
+        "screen": {"backend": "dpa4", "model": "DPA4-Nano-OMat24-v20260805", "task": ""},
+    }
+    # This is the TOML shape written by the GUI. No optional GUI dependency
+    # is needed to validate parsing of the resulting tables.
+    raw = pb.tomllib.loads("""
+[surface_pourbaix.coverage]
+state_families = ["clean", "H", "CO"]
+h_coverages_pct = [25, 50]
+[surface_pourbaix.placement]
+placement_side = "top"
+[surface_pourbaix.metal_adsorption]
+metal_site_types = ["ontop"]
+[surface_pourbaix.sampling]
+symmetry_reduce = true
+[surface_pourbaix.screen]
+backend = "dpa4"
+model = "DPA4-Nano-OMat24-v20260805"
+task = ""
+""")
+    assert unpack_state_settings(raw["surface_pourbaix"]) == flat
+    assert pack_state_settings(flat) == raw["surface_pourbaix"]

@@ -53,3 +53,6 @@ This corrects for the fact that the bulk region usually contains more sites than
 Negative values mean enrichment relative to bulk at the sampled temperature. This is an
 occupancy-derived effective PMF/free-energy preference, not the old static two-structure
 segregation energy.
+
+
+For DPA4 or DPA4C calculator settings, see [the DeePMD configuration examples](../dpa_backends/README.md). Choose a catalogued original model (automatic download), a prepared DPA4C deployment alias such as `dpa4c:compressed:cpu:DPA4C-Neo-OMat24` with `device = "cpu"`, or a matching custom checkpoint and preserve consistent energy references.

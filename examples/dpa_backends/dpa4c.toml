@@ -1,0 +1,87 @@
+# Merge only the sections/keys needed into an existing input.toml.
+# Prepare this archive: python -m dopingflow.dpa_models --prepare cpu --model DPA4C-Neo-OMat24
+# For original weights, use model = "DPA4C-Neo-OMat24". For CUDA use a matching export/device.
+# List current choices: python -m dopingflow.dpa_models --list
+
+[references]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[scan]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[relax]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[vacancies]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+# Optional independent search settings (used with Monte Carlo)
+mc_backend = "dpa4c"
+mc_model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+mc_task = ""
+mc_device = "cpu"
+mc_gpu_id = 0
+
+[site_preference.pair_scan]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[site_preference.ordering_mc]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[surface.screen]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[surface.refine]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[surface_segregation]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[surface_pourbaix.screen]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0
+
+[leaching]
+backend = "dpa4c"
+model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
+task = ""
+device = "cpu"
+gpu_id = 0

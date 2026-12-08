@@ -10,6 +10,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 import toml
+from dopingflow.gpaw_xc import xc_input
 
 from dopingflow.conductivity import (
     build_reference_comparison,
@@ -337,10 +338,8 @@ with st.expander("GPAW electronic structure for transport", expanded=True):
 
     st.markdown("**Core GPAW settings**")
     g1, g2, g3 = st.columns(3)
-    dft["xc"] = g1.text_input(
-        "XC functional",
-        value=str(dft.get("xc", inherited.get("xc", "PBE"))),
-    )
+    dft["xc"] = xc_input(g1, dft.get("xc", inherited.get("xc", "PBE")),
+                         key="conductivity_dft_xc")
     dft["mode"] = "pw"
     dft["ecut_eV"] = float(
         g2.number_input(

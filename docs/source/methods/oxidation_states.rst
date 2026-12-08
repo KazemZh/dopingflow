@@ -598,3 +598,11 @@ The comparison remains descriptive.  A disagreement is a trigger for inspection
 or an explicitly enabled DFT follow-up, not a vote to select a winner.
 
 The native GPAW/Wannier90 adapter supports both the GPAW 25.7 `gpaw.wannier90` interface and the newer `gpaw.wannier.wannier90` interface.
+
+GPAW XC selection
+-----------------
+
+The shared GUI selector and TOML ``xc`` field support PBE (default), r²SCAN,
+SCAN and other compatible functionals or custom GPAW/Libxc values. The effective
+functional is included in the DFT cache identity. See :doc:`../gpaw_functionals`
+for exact names, limitations and installation requirements.
