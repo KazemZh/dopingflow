@@ -537,16 +537,25 @@ def mlip_benchmark_cmd(
     probe: bool = typer.Option(False, "--probe", help="Test calculator environments without evaluating structures."),
     prepare_only: bool = typer.Option(False, "--prepare-only", help="Print and save the exact dataset without starting calculators."),
     require_energy_metric: list[str] = typer.Option([], "--require-energy-metric", help="Refuse to run if this selected metric is missing."),
+    atomization: bool = typer.Option(False, "--atomization", help="Explicitly enable automatic isolated-atom benchmarking regardless of saved GUI selection."),
 ) -> None:
     """Compare MLIP accuracy and speed using isolated calculator environments."""
-    from dopingflow.mlip_benchmark import run_benchmark
+    from dopingflow.mlip_benchmark import run_benchmark, load_config
     import json
+    snapshot = None
+    if atomization:
+        snapshot = load_config(config)
+        energy = snapshot.setdefault("energy_metrics", {})
+        energy["enabled"] = list(dict.fromkeys([*energy.get("enabled", []), "atomization"]))
+        energy["atomic_reference_mode"] = "automatic"
+        energy.setdefault("atomic_box_A", 20.0)
+        require_energy_metric = list(dict.fromkeys([*require_energy_metric, "atomization"]))
     if prepare_only:
         from dopingflow.mlip_benchmark import prepare_benchmark
-        _, _, _, _, plan = prepare_benchmark(config, required_metrics=require_energy_metric)
+        _, _, _, _, plan = prepare_benchmark(config, config_snapshot=snapshot, required_metrics=require_energy_metric)
         typer.echo(json.dumps(plan, indent=2))
         return
-    output = run_benchmark(config, probe=probe, required_metrics=require_energy_metric)
+    output = run_benchmark(config, probe=probe, config_snapshot=snapshot, required_metrics=require_energy_metric)
     status = json.loads((output / ("probe_status.json" if probe else "status.json")).read_text())
     typer.echo(f"Benchmark output: {output}")
     for row in status:

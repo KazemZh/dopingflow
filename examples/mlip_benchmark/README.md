@@ -130,3 +130,12 @@ CLI equivalent (from the directory containing the chosen benchmark TOML):
 
 Remove --prepare-only to run. The guard prevents accidental runs with the selected
 metric missing. Preview does not overwrite existing calculation results or caches.
+
+To explicitly request atomization even when a saved TOML has an empty metric
+selection, use **Preview atomization dataset** or **Run with atomization energy**
+in the GUI. From the terminal use:
+
+    dopingflow mlip-benchmark -c benchmark.toml --atomization --prepare-only
+    dopingflow mlip-benchmark -c benchmark.toml --atomization
+
+The CLI override uses automatic reference generation and does not edit the source TOML.

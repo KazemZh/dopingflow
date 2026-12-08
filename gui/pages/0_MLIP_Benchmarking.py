@@ -270,7 +270,19 @@ with st.form(energy_scope, clear_on_submit=False):
     save_clicked = cols[0].form_submit_button("Save configuration")
     preview_clicked = cols[1].form_submit_button("Preview dataset")
     probe_clicked = cols[2].form_submit_button("Test environments")
-    run_clicked = cols[3].form_submit_button("Run benchmark", type="primary")
+    run_clicked = cols[3].form_submit_button("Run benchmark")
+    st.caption("Use these explicit actions to guarantee atomization is included, even if the multi-select is empty.")
+    ac1, ac2 = st.columns(2)
+    atom_preview_clicked = ac1.form_submit_button("Preview atomization dataset")
+    atom_run_clicked = ac2.form_submit_button("Run with atomization energy", type="primary")
+if atom_preview_clicked or atom_run_clicked:
+    enabled = list(dict.fromkeys([*enabled, "atomization"]))
+    # The explicit action guarantees the metric, independently of widget state.
+    # Honor the manual reference option only when a path was actually supplied.
+    if atomic_mode == "manual" and not atomic_path.strip():
+        atomic_mode = "automatic"
+    preview_clicked = atom_preview_clicked
+    run_clicked = atom_run_clicked
 energy_options = {"enabled": list(enabled)}
 if "aligned" in enabled:
     energy_options["alignment_structures"] = alignment_path
