@@ -623,3 +623,56 @@ def test_gui_atomic_generation_default(tmp_path, monkeypatch):
     assert config["atomic_reference_mode"]=="automatic"
     assert config["atomic_box_A"]==20
     assert not config["calculate_missing_atomic_dft"]
+
+
+
+def test_energy_selection_survives_save_rerun_and_actual_run(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    from ase import Atoms
+    from ase.io import write
+    from dopingflow import mlip_benchmark as benchmark
+    import toml
+    import json
+    monkeypatch.chdir(tmp_path)
+    write(tmp_path/"POSCAR_initial", Atoms("PdCO",positions=[[0,0,0],[1,1,1],[2,2,2]],
+                                         cell=[8,8,8],pbc=True), format="vasp")
+    (tmp_path/"benchmark.toml").write_text(toml.dumps({"mlip_benchmark":{
+        "structures":"POSCAR_initial", "dft":{"mode":"run"}}}))
+    calls=[]
+    def fake_run(path, *, probe=False):
+        from dopingflow.benchmark_energies import add_auxiliary
+        cfg=benchmark.load_config(path)
+        dataset, refs=benchmark.make_dataset(cfg, tmp_path)
+        dataset, refs=add_auxiliary(cfg,tmp_path,dataset,refs)
+        calls.append((cfg, [r["id"] for r in dataset]))
+        output=tmp_path/"fake_output"
+        output.mkdir(exist_ok=True)
+        (output/"status.json").write_text("[]")
+        (output/"summary.json").write_text("[]")
+        return output
+    monkeypatch.setattr(benchmark,"run_benchmark",fake_run)
+    page=Path(__file__).resolve().parents[1]/"gui/pages/0_MLIP_Benchmarking.py"
+    app=AppTest.from_file(str(page),default_timeout=30).run()
+    def metrics():
+        return next(w for w in app.multiselect if w.label=="Additional energy metrics")
+    metrics().set_value(["atomization"]).run()
+    next(w for w in app.button if w.label=="Save configuration").click().run()
+    assert not app.exception
+    app.run()
+    assert metrics().value==["atomization"]
+    next(w for w in app.button if w.label=="Run benchmark").click().run()
+    assert not app.exception
+    assert len(calls)==1
+    assert calls[0][0]["energy_metrics"]["enabled"]==["atomization"]
+    assert calls[0][0]["energy_metrics"]["atomic_reference_mode"]=="automatic"
+    assert set(calls[0][1])=={"000000:POSCAR_initial:0","atomic:auto_C:0","atomic:auto_O:0","atomic:auto_Pd:0"}
+    # A deliberate deselection remains a valid choice, not silently restored.
+    metrics().set_value([]).run()
+    next(w for w in app.button if w.label=="Save configuration").click().run()
+    app.run()
+    assert not app.exception
+    assert metrics().value==[]
+    assert benchmark.load_config(tmp_path/"benchmark.toml")["energy_metrics"]["enabled"]==[]
