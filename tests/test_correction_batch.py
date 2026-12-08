@@ -59,7 +59,8 @@ def test_read_saved_ase_energy(tmp_path):
         read_target(path, "", "-22")
 
 
-def test_ceria_batch_three_families_and_reaction_covariance(tmp_path, monkeypatch):
+@pytest.mark.parametrize("directory_mode", [False, True])
+def test_ceria_batch_three_families_and_reaction_covariance(tmp_path, monkeypatch, directory_mode):
     import csv
     import json
     from dopingflow import correction_batch as batch
@@ -123,12 +124,20 @@ def test_ceria_batch_three_families_and_reaction_covariance(tmp_path, monkeypatc
         "parent,parent.vasp,-100,parent,\n"
         "defect,defect.vasp,-93,parent,states.json\n"
         "invalid,missing.vasp,-10,parent,\n")
+    source = {"manifest": "energies.csv"}
+    if directory_mode:
+        (tmp_path / "parent.energy").write_text("-100")
+        (tmp_path / "defect.energy").write_text("-93")
+        (tmp_path / "defect.oxidation_states.json").write_text(json.dumps(states))
+        (tmp_path / "invalid.vasp").write_text("invalid geometry")
+        source = {"structures_dir": ".", "parent_id": "parent"}
     output = batch.run_corrections_apply({"energy_correction_batch": {
-        "manifest": "energies.csv", "provenance": signature,
+        **source, "provenance": signature,
         "allow_unverified_energy_binding": True,
     }}, tmp_path)
     rows = json.loads(output.with_suffix(".json").read_text())["rows"]
-    p, d, bad = rows
+    by_id = {row["structure_id"]: row for row in rows}
+    p, d, bad = (by_id[name] for name in ("parent", "defect", "invalid"))
     assert d["n_vacancies"] == 1
     assert d["vacancy_raw_eV"] == pytest.approx(2)
     assert d["m0_vacancy_eV"] == pytest.approx(2.2)

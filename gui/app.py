@@ -106,12 +106,9 @@ def mace_head_input(label: str, current_task: str, *, model: str, key: str) -> s
     current_task = str(current_task).strip()
     heads = get_mace_head_choices(model)
     if heads:
-        # Keep a saved historical value visible rather than silently changing
-        # its Hamiltonian; the current release list is otherwise authoritative.
         options = list(heads)
         if current_task and current_task not in options:
-            st.warning(f"Saved head {current_task!r} is not in the published {model} head list. Verify the checkpoint or select a listed head.")
-            options.append(current_task)
+            st.warning(f"Previous head {current_task!r} is not available for {model}. Check the new selection before saving or running.")
         return st.selectbox(
             label, options, index=options.index(current_task) if current_task in options else 0,
             key=f"{key}_{model}", help="Select the head of the chosen MACE checkpoint.",

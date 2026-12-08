@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import sys
+import hashlib
 
 import pandas as pd
 import streamlit as st
@@ -50,7 +51,7 @@ if mode == "Structures directory":
     batch.pop("manifest", None)
     batch["structures_dir"] = directory
     try:
-        entries = discover_directory_targets((root / directory).expanduser().resolve())
+        entries = discover_directory_targets((root / Path(directory).expanduser()).resolve())
         st.write(f"Found {len(entries)} structure files")
         st.dataframe(pd.DataFrame([{
             "Structure": Path(row["structure_path"]).name,
@@ -66,7 +67,7 @@ else:
     manifest = st.text_input("Energy manifest CSV", batch.get("manifest", "external_structures/energies.csv"))
     batch["manifest"] = manifest
     try:
-        entries = pd.read_csv((root / manifest).expanduser().resolve()).fillna("").to_dict("records")
+        entries = pd.read_csv((root / Path(manifest).expanduser()).resolve()).fillna("").to_dict("records")
     except Exception as exc:
         source_error = str(exc)
         st.info(source_error)
@@ -103,7 +104,10 @@ with c2:
 with c3:
     heads = list(get_mace_head_choices(model)) if backend == "mace" else list(UMA_TASK_CHOICES) if backend == "uma" else []
     if backend == reference_backend and model == signature.get("model") and signature.get("task") and signature["task"] not in heads:
-        heads.append(signature["task"])
+        if backend == "mace" and get_mace_head_choices(model):
+            st.warning("The saved reference head is not in the current released head catalogue. Verify the reference checkpoint.")
+        else:
+            heads.append(signature["task"])
     if heads:
         task = choose("Head / task", heads, saved.get("task") if saved.get("model") == model else signature.get("task"), f"batch_task_{backend}_{model}")
     else:
@@ -118,9 +122,10 @@ if matches:
     st.caption(f"Reference calculator: {signature.get('backend_package')} {signature.get('backend_package_version')}.")
 else:
     st.error("The selected backend/model/head must match Reference Build. Rebuild and refit the references if necessary.")
+confirmation_context = hashlib.sha256(json.dumps({"input": batch.get("structures_dir") or batch.get("manifest"), "entries": entries, "reference": signature}, sort_keys=True, default=str).encode()).hexdigest()[:16]
 confirmed = st.checkbox(
     "I confirm that these energies were calculated with the selected model/head and the same package version and checkpoint as Reference Build, and belong to the supplied geometries.",
-    value=False, key=f"confirm_batch_{backend}_{model}_{task}",
+    value=False, key=f"confirm_batch_{backend}_{model}_{task}_{confirmation_context}",
     help="Plain energy files do not contain historical calculation provenance. This is your explicit attestation, not automatic verification.",
 )
 methods = st.multiselect("Correction methods", ["m0", "m1", "cce"],
@@ -141,7 +146,7 @@ batch.update(methods=methods, provenance=prov, parent_id=parent, delta_mu_O_eV=d
              output_dir=outdir, allow_unverified_energy_binding=confirmed)
 raw["energy_correction_batch"] = batch
 st.download_button("Download updated TOML", toml.dumps(raw), "input_energy_correction.toml", "text/plain", disabled=not confirmed or not matches)
-if st.button("Apply selected corrections", type="primary", disabled=not methods or not matches or not confirmed or bool(source_error) or not entries):
+if st.button("Apply selected corrections", type="primary", disabled=not methods or not matches or not confirmed or bool(source_error) or not ids):
     try:
         with st.spinner("Applying fitted corrections to stored energies"):
             result = run_corrections_apply(raw, root)
