@@ -84,6 +84,19 @@ def corrections_fit_cmd(
         )
 
 
+@app.command("corrections-apply")
+def corrections_apply_cmd(
+    config: Path = typer.Option(Path("input.toml"), "-c", "--config", exists=True),
+    verbose: bool = typer.Option(False, "--verbose", help="More detailed logs"),
+) -> None:
+    """Apply fitted M0/M1/CCE to external stored energies (no calculator)."""
+    from dopingflow.correction_batch import run_corrections_apply_from_toml
+
+    _init(config, verbose)
+    output = run_corrections_apply_from_toml(config)
+    typer.echo(f"Wrote batch correction results: {output}")
+
+
 @app.command("scan")
 def scan_cmd(
     config: Path = typer.Option(Path("input.toml"), "-c", "--config", exists=True),

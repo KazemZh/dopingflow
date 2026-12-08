@@ -33,11 +33,16 @@ def run_corrections_fit(
     # This rejects a non-zero empirical O-reference correction when the fitted
     # correction model is enabled, while still allowing a physical delta_mu_O.
     parse_oxygen_thermodynamics_config(raw_cfg)
-    return _run_corrections_fit(
+    output = _run_corrections_fit(
         raw_cfg,
         root,
         config_path=config_path,
     )
+    if output is not None:
+        from dopingflow.correction_batch import archive_fitted_models
+
+        archive_fitted_models(root, output)
+    return output
 
 
 def run_corrections_fit_from_toml(config_path: Path) -> Path | None:

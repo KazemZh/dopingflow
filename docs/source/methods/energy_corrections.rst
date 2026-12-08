@@ -761,3 +761,9 @@ entries, whose current mappings associate cubic phase labels with orthorhombic
 Sb2O3 and monoclinic Sb2O5 MP structures. In these cases the workflow warns,
 ignores the inconsistent MP identifier, and uses a supplied structure only when
 it matches the experimental phase label.
+
+Independent post-processing
+---------------------------
+
+See :doc:`standalone_energy_corrections` for applying multiple fitted models
+ to external structures without recalculating their energies.

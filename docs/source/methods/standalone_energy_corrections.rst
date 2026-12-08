@@ -1,0 +1,105 @@
+Independent energy correction
+=============================
+
+The standalone postprocessor applies fitted M0, M1 and CCE corrections to
+previously evaluated periodic bulk structures, including undoped oxygen-deficient
+oxides. It does not generate, relax, or recalculate target structures.
+
+Calibration
+-----------
+
+Run refs-build with the same energy Hamiltonian, including elemental Ce and
+O2 for ceria. Fit each requested family using corrections-fit and the normal
+[energy_correction] options. Separate TOML files in the same project directory
+are convenient: one M0/M1 calibration configuration and one CCE configuration.
+Successful fits (including admissible M0/M1 candidates from the same selection
+run) are archived by backend signature and family under batch_models.
+The existing active model remains available for the original workflow.
+The latest successful archived fit for each family is selected by default.
+A failed fit does not erase older successful models; inspect fit IDs and
+calibration coverage before comparing. Archived fits require the same reference
+fingerprint. Explicit historical parameter JSON files may also be selected,
+with their missing reference fingerprint recorded in the output.
+
+CeO2 and Ce2O3 can cover Ce4+ and Ce3+ for CCE, subject to phase and
+experimental-data validation. M0/M1 still require the existing independent
+calibration and cross-validation thresholds. Missing models are reported, not
+fabricated. Run corrections-fit with model_family="cce", cce_states=["Ce3+",
+"Ce4+"], and calibration_selection="references" to reuse compatible Ce oxides.
+
+Input
+-----
+
+Make a manifest CSV with one row per final geometry and total energy::
+
+    structure_id,structure_path,energy_total_eV,parent_id,structure_sha256,oxidation_states_path,frame
+    pristine,pristine.POSCAR,-100,pristine,,,
+    defect,defect.POSCAR,-90,pristine,,,
+
+The energies above are illustrative only. Paths in the CSV are relative to
+the manifest. POSCAR/CIF require a supplied total energy in eV. ASE XYZ,
+extended XYZ and trajectory files may use a stored energy from the chosen
+frame (zero-based index required for multi-frame files). A supplied energy
+must agree with any stored energy. Never supply eV/atom in the total-energy
+column. No target calculator is invoked.
+
+Set the following in a TOML file in the project root::
+
+    [energy_correction_batch]
+    manifest = "external_structures/energies.csv"
+    methods = ["m0", "m1", "cce"]
+    output_dir = "energy_correction_batch"
+    parent_id = "pristine"
+    delta_mu_O_eV = 0.0
+    allow_unverified_energy_binding = false
+
+    [energy_correction_batch.provenance]
+    backend = "mace"
+    model = "small"
+    backend_package = "mace-torch"
+    backend_package_version = "REPLACE_WITH_ACTUAL_VERSION"
+
+Copy the real model, task, package and checkpoint SHA256 from the original
+external calculation (when applicable). These fields can also be supplied per
+manifest row and override the shared defaults. The optimizer need not match
+because the geometry and its evaluated energy are imported. A matching original
+structure SHA256 binds the energy to the geometry file (and the frame index).
+If no original hash was stored, explicitly set allow_unverified_energy_binding
+to true only if you can attest that the energy belongs to the supplied geometry.
+A known mismatch is never accepted. This is not a proof of historical provenance.
+
+CCE can read explicit formal oxidation states from a JSON array with one
+number per atomic site in file order, e.g. [4, -2, -2] for CeO2.
+Without it, the existing bond-valence/charge-balance assignment is used.
+Assignments must be charge-neutral; failure is reported per structure/method.
+Mixed-valence defective oxides require careful independent validation of local
+formal oxidation states. The code does not infer a localized electron from
+the vacancy position alone.
+
+Run::
+
+    dopingflow corrections-apply -c input.toml
+
+Alternatively use the Energy Correction page in the Streamlit GUI. The
+calibration and application TOMLs must be in the same project directory.
+
+Output
+------
+
+The output contains corrected_energies.csv and corrected_energies.json.
+Each row retains raw total energy, composition and provenance; each method
+reports its correction, fit ID, feature vector, corrected total and formation
+energies, and parameter uncertainty. Formation energies subtract raw elemental
+references and are reported per supercell and atom. They are empirical estimates
+of standard formation enthalpies, not finite-temperature Gibbs energies.
+
+If parent_id is specified, the parent must be an imported row with the same
+non-oxygen atom counts and at least as many oxygen atoms. The vacancy energy
+is E(defect)-E(parent)+n*mu_O, with mu_O equal to the raw elemental O reference
+plus the explicit physical shift. Corrected vacancy energies add
+C(defect)-C(parent), with correlated parameter covariance propagated using
+the reaction feature vector. The shift must not include another empirical
+oxygen correction. No configurational entropy or pressure conversion is done
+in this batch mode. Missing or invalid methods and structures have explicit
+status/error fields; other rows continue. The GUI displays comparison plots
+and exports the same CSV and JSON.
