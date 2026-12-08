@@ -482,3 +482,68 @@ def test_gui_gpaw_xc_selection_saved(tmp_path, monkeypatch):
     reloaded = AppTest.from_file(str(page), default_timeout=20).run()
     assert not reloaded.exception
     assert next(w for w in reloaded.selectbox if w.label == "GPAW XC functional").value == cfg["dft"]["xc"]
+
+
+
+def test_reference_invariant_energy_metrics():
+    from dopingflow.benchmark_energies import energy_analysis
+    def r(sid, numbers, role=None):
+        return dict(id=sid, geometry={"numbers": numbers, "pbc":[True]*3}, scaling=False, energy_role=role)
+    dataset = [r("host",[8,8,58]), r("defect",[8,58]), r("ceria",[58],"elemental"),
+               r("oxygen",[8,8],"reaction"), r("element_o",[8,8],"elemental"),
+               r("atom_ce",[58],"atomic"), r("atom_o",[8],"atomic"),
+               r("cal1",[58,58],"calibration"), r("cal2",[8,8],"calibration"),
+               r("cal3",[8,58],"calibration")]
+    refs = {x["id"]:dict(status="ok",energy=-5.*len(x["geometry"]["numbers"])) for x in dataset}
+    pred = {x["id"]:dict(status="ok",energy=refs[x["id"]]["energy"]+
+                         sum(100 if z==58 else 200 for z in x["geometry"]["numbers"])) for x in dataset}
+    reactions = [dict(id="vac",kind="vacancy",normalization=1,terms={"defect":1,"host":-1,"oxygen":.5})]
+    cfg = {"energy_metrics":{"enabled":["aligned","formation","atomization","cohesive","vacancy"]}}
+    summary, detail, notes = energy_analysis(dataset,refs,pred,cfg,reactions)
+    for k in ("aligned","formation","atomization","cohesive","vacancy"):
+        assert summary[k+"_energy_mae"] == pytest.approx(0,abs=1e-8)
+        assert summary[k+"_count"] == summary[k+"_expected"]
+    assert notes["aligned"]["offsets_eV"] == pytest.approx({"8":200,"58":100})
+    pred.pop("atom_o")
+    summary, _, notes = energy_analysis(dataset,refs,pred,cfg,reactions)
+    assert summary["atomization_energy_mae"] is None
+    assert summary["formation_energy_mae"] == pytest.approx(0)
+    assert notes["atomic"]["unavailable_atomic_numbers"] == [8]
+
+
+def test_reaction_manifest_balance(tmp_path):
+    from dopingflow.benchmark_energies import load_reactions
+    dataset = [dict(id="000000:pristine.vasp:0",geometry={"numbers":[58,8,8]},scaling=False),
+               dict(id="000001:defect.vasp:0",geometry={"numbers":[58,8]},scaling=False),
+               dict(id="reaction:O2.xyz:0",geometry={"numbers":[8,8]},scaling=False)]
+    path = tmp_path/"reactions.csv"
+    header = "reaction_id,kind,structure_id,coefficient,normalize_by\n"
+    terms = "v,vacancy,pristine.vasp:0,-1,1\nv,vacancy,defect.vasp:0,1,1\n"
+    cfg = {"energy_metrics":{"enabled":["vacancy"],"reaction_manifest":path.name}}
+    path.write_text(header+terms+"v,vacancy,O2.xyz:0,0.5,1\n")
+    assert len(load_reactions(cfg,tmp_path,dataset))==1
+    path.write_text(header+terms+"v,vacancy,O2.xyz:0,1,1\n")
+    with pytest.raises(ValueError,match="Unbalanced"):
+        load_reactions(cfg,tmp_path,dataset)
+
+
+def test_alignment_overlap_rejected(tmp_path):
+    from ase import Atoms
+    from ase.io import write
+    from dopingflow.mlip_benchmark import make_dataset
+    from dopingflow.benchmark_energies import add_auxiliary
+    a = Atoms("CeO",positions=[[0,0,0],[1,1,1]],cell=[5,5,5],pbc=True)
+    write(tmp_path/"data.xyz",a)
+    cfg = {"structures":"data.xyz","dft":{"mode":"run"},
+           "energy_metrics":{"enabled":["aligned"],"alignment_structures":"data.xyz"}}
+    records, refs = make_dataset(cfg,tmp_path)
+    with pytest.raises(ValueError,match="overlaps"):
+        add_auxiliary(cfg,tmp_path,records,refs)
+
+
+def test_optional_energy_metric_recommendation_requires_coverage():
+    row = dict(name="A",device="cpu",complete=True,median_seconds=.1,
+               formation_energy_mae=1.,formation_count=1,formation_expected=2)
+    assert recommend([row],25,None,"cpu","formation_energy_mae") is None
+    row["formation_count"]=2
+    assert recommend([row],25,None,"cpu","formation_energy_mae") == row

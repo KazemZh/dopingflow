@@ -70,3 +70,40 @@ and execution conditions for comparable measurements.
 ## Selecting the DFT functional
 
 In MLIP Benchmarking choose **GPAW XC functional** or set `xc` under `[mlip_benchmark.dft]`. PBE remains the default. For r²SCAN use `xc = "r2SCAN"` (equivalent to `MGGA_X_R2SCAN+MGGA_C_R2SCAN`) and `mode = "run"` for new DFT labels. One functional per run; changing the functional separates DFT cache identities. Imported labels are not changed or independently verified; hybrid-mode imported labels must match the new reference settings. Retain separate output directories for complete reports. See [GPAW functionals](../../docs/source/gpaw_functionals.rst) for Libxc/PAW requirements and custom choices.
+
+
+## Reference-invariant energy benchmarking
+
+In MLIP Benchmarking, select additional energy metrics. Relative energies are
+always computed within identical atom-count/composition groups. Raw energy plots
+are diagnostic and hidden by default in the GUI.
+
+- **Aligned energy:** fit additive elemental offsets on a separate calibration
+  structure dataset and evaluate the unchanged test set; exact geometry overlap
+  is rejected. Include diverse independent compositions and more samples than
+  elements. Avoid near-duplicate configurations across calibration and test.
+- **Formation energy:** supply exactly one reference phase per element
+  (e.g. Ce metal, O2). Each calculator evaluates the identical references.
+- **Atomization/cohesive energy:** supply one neutral isolated atom geometry per
+  element, with appropriate spin and vacuum box. Cohesive energy is the negative
+  of atomization energy per atom for periodic targets. GPAW execution uses a
+  fully periodic vacuum box, gamma point and spin polarization for isolated
+  atomic references; converge box and choose initial magnetic moments yourself.
+  ML models may not support isolated atoms. No reference energies are invented.
+- **Vacancy/adsorption energy:** supply a CSV of balanced reactions, using
+  filename:frame identifiers (or full dataset IDs). Each reaction has
+  reaction_id, kind, structure_id, coefficient, normalize_by.
+  E.g. defect + 0.5 O2 - pristine; normalize_by=1 for one vacancy.
+  Adsorbed - clean - molecule; normalize_by=1 for one molecule.
+  The user specifies physical reaction identity and normalization.
+- Per-atom metrics use meV/atom; reaction metrics use meV/vacancy or
+  meV/molecule. The summary includes coverage, and incomplete optional metrics
+  do not qualify for recommendations. Detailed values are in energy_details.csv;
+  reference/fit diagnostics are in energy_diagnostics.json.
+
+In import mode supply DFT energies and forces in the auxiliary files or the
+separate DFT reference dataset. In run/hybrid mode GPAW computes missing labels;
+the current GPAW runner requires periodic cells (use appropriate vacuum boxes
+for atoms and molecules). Use consistent XC and converged numerical settings.
+Auxiliary structures are excluded from target timing and force statistics,
+though total worker memory still includes them.

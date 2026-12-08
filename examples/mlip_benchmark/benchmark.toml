@@ -85,3 +85,14 @@ model = "DPA4-Neo-OMat24-v20260805"
 # backend = "dpa4c"
 # model = "dpa4c:compressed:cpu:DPA4C-Neo-OMat24"
 # devices = ["cpu"]
+
+
+# Optional energy accuracy metrics. Uncomment the paths when enabling a metric.
+[mlip_benchmark.energy_metrics]
+enabled = []
+# enabled = ["aligned", "formation", "atomization", "cohesive", "vacancy", "adsorption"]
+# alignment_structures = "alignment_calibration.extxyz"
+# elemental_references = "elemental_references"
+# atomic_references = "isolated_atoms"
+# reaction_references = "reaction_references"
+# reaction_manifest = "reactions.csv"

@@ -10,6 +10,7 @@ from dopingflow.gpaw_xc import xc_input, normalize_xc
 
 from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, status_sections
 from dopingflow.benchmark_plots import figures
+from dopingflow.benchmark_energies import ENERGY_METRICS, OPTIONAL
 from dopingflow.environments import discover_conda_environments, run_worker
 from dopingflow.benchmark_catalog import (FAMILY_LABELS, CUSTOM, DEFAULTS, fallback_choices,
     task_choices, initial_queue, add_selections, pack_queue, checkpoint_label, choices_for_device, move_entry, queue_order)
@@ -42,6 +43,28 @@ cutoff = b.number_input("Cutoff (eV)", min_value=1.0, value=float(dft.get("cutof
 kpts = c.text_input("k-point mesh", " ".join(map(str,dft.get("kpts",[2,2,2]))))
 smearing = a.number_input("Smearing (eV)", min_value=0.0, value=float(dft.get("smearing",.05)))
 spin = b.selectbox("Spin polarization", ["auto","true","false"], index=["auto","true","false"].index(str(dft.get("spinpol","auto")).lower()))
+st.subheader("Energy accuracy metrics")
+st.caption("Relative energy is always evaluated for identical compositions. Raw total energy is retained as a diagnostic, not the default recommendation metric.")
+ec = cfg.get("energy_metrics", {})
+labels = {k: ENERGY_METRICS[k+"_energy_mae"][0] for k in OPTIONAL}
+enabled = st.multiselect("Additional energy metrics", list(OPTIONAL),
+    default=ec.get("enabled", []), format_func=labels.get, key="benchmark_energy_metrics")
+energy_options = {"enabled": enabled}
+if "aligned" in enabled:
+    energy_options["alignment_structures"] = st.text_input("Separate alignment calibration structures (file or directory)", ec.get("alignment_structures", ""))
+    st.caption("Use independent, DFT-labelled or calculable structures with sufficient composition diversity; test geometries are never used to fit offsets.")
+if "formation" in enabled:
+    energy_options["elemental_references"] = st.text_input("Elemental reference structures (file or directory)", ec.get("elemental_references", ""))
+    st.caption("One chosen elemental reference phase per element, e.g. Ce metal and O₂. All models and DFT evaluate the same reference geometries independently.")
+if "atomization" in enabled or "cohesive" in enabled:
+    energy_options["atomic_references"] = st.text_input("Isolated atom reference structures (file or directory)", ec.get("atomic_references", ""))
+    st.caption("One neutral atom per element. For GPAW execution provide fully periodic, converged vacuum boxes and appropriate initial magnetic moments. Atomic DFT calculations use gamma-point, spin-polarized settings. Some ML models cannot describe isolated atoms.")
+if "vacancy" in enabled or "adsorption" in enabled:
+    energy_options["reaction_references"] = st.text_input("Additional reaction reference structures (optional)", ec.get("reaction_references", ""))
+    energy_options["reaction_manifest"] = st.text_input("Balanced reaction CSV", ec.get("reaction_manifest", ""))
+    st.download_button("Download reaction CSV example", "reaction_id,kind,structure_id,coefficient,normalize_by\nvac1,vacancy,defect.vasp:0,1,1\nvac1,vacancy,pristine.vasp:0,-1,1\nvac1,vacancy,O2.xyz:0,0.5,1\nads1,adsorption,adsorbed.vasp:0,1,1\nads1,adsorption,clean.vasp:0,-1,1\nads1,adsorption,molecule.xyz:0,-1,1\n", "reactions_example.csv", "text/csv")
+    st.caption("Use filename:zero-based frame, or the full dataset ID if ambiguous. Negative coefficients are reactants; positive coefficients are products. Normalize by number of vacancies or adsorbed molecules. The code checks elemental balance, not the physical identity of the reaction.")
+st.caption("In import mode, reference geometries need matching DFT labels (inline or separate DFT dataset). Run/hybrid mode calculates missing labels. Missing references are reported, not assigned zero.")
 st.subheader("2. Environment mapping")
 env_rows = []
 for name in (*BACKENDS,"dft"):
@@ -238,7 +261,7 @@ def save():
     new = dict(structures=structures, output_dir=output_dir, environments=envs,
                models=model_list, model_order=queue_order(selected_models), dft=dc, cpu_threads=int(threads),
                warmup_runs=int(warmup), timing_repeats=int(repeats), stress=stress,
-               resume=resume, scaling_repeats=[[int(x) for x in line.split()] for line in scale.split(";") if line.strip()])
+               energy_metrics=energy_options, resume=resume, scaling_repeats=[[int(x) for x in line.split()] for line in scale.split(";") if line.strip()])
     full = toml.load(path) if path.exists() else {}
     full["mlip_benchmark"] = new
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -349,9 +372,12 @@ relative_available = any(r.get("relative_count",0)>0 for r in rows)
 if not relative_available:
     st.info("Relative energy accuracy is unavailable: at least two successfully matched structures with the same composition are needed. Force and raw energy comparisons do not require multiple structures.")
 a,b,c = st.columns(3)
-energy_choice = a.selectbox("Energy requirement", ["Relative energy MAE", "Raw energy MAE", "None"], index=0 if relative_available else 2)
-energy_metric = "raw_energy_mae" if energy_choice=="Raw energy MAE" else "relative_energy_mae"
-elimit = a.number_input("Maximum energy MAE (meV/atom)", min_value=0.,value=25.,disabled=energy_choice=="None")
+available_energy = [k for k in ENERGY_METRICS if k != "raw_energy_mae" and any(r.get(k) is not None for r in rows)]
+energy_choice = a.selectbox("Energy requirement", [*available_energy, "None"],
+    format_func=lambda k: f"{ENERGY_METRICS[k][0]} MAE" if k != "None" else k)
+energy_metric = energy_choice if energy_choice != "None" else "relative_energy_mae"
+unit = ENERGY_METRICS[energy_metric][1]
+elimit = a.number_input(f"Maximum energy MAE ({unit})", min_value=0.,value=25.,disabled=energy_choice=="None")
 require_force = b.checkbox("Require force accuracy",value=True)
 flimit = b.number_input("Maximum force RMSE (eV/Å)", min_value=0.,value=.1,format="%.3f",disabled=not require_force)
 device = c.selectbox("Recommendation device", ["cpu","cuda"])
@@ -368,10 +394,22 @@ if best:
 else:
     st.info("No complete model meets the selected accuracy requirements. Review coverage and errors above; plots are independent of these thresholds.")
 st.subheader("5. Benchmark plots")
+show_raw = st.checkbox("Show raw total energy diagnostics", value=False)
+notes_file = output / "energy_diagnostics.json"
+if notes_file.is_file():
+    with st.expander("Energy reference coverage and alignment diagnostics"):
+        st.json(json.loads(notes_file.read_text()))
+energy_file = output / "energy_details.csv"
+if energy_file.is_file():
+    with st.expander("Additional energy metrics — individual samples"):
+        st.dataframe(pd.read_csv(energy_file), use_container_width=True)
+        st.download_button("Download energy comparison CSV", energy_file.read_bytes(), file_name=energy_file.name)
 plot_set = figures(output)
 if not plot_set:
     st.warning("No plottable metrics are available. Review the per-structure results and worker logs above. Rerun older benchmarks to generate the new coverage and timing summaries.")
 for key, fig in plot_set.items():
+    if not show_raw and key in ("raw_energy_mae", "raw_energy_parity"):
+        continue
     st.plotly_chart(fig,use_container_width=True, key="benchmark_plot_"+key)
     file = output/"plots"/(key+".html")
     if file.exists():
