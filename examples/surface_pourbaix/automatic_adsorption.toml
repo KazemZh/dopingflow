@@ -15,7 +15,16 @@ relax = true
 [surface_pourbaix.adsorbates.HCOOH]
 automatic = true
 smiles = "O=CO"
-effort = "Standard"
+generator = "native"  # native, dockonsurf, adsorbml or hybrid
+effort = "Standard"  # Quick, Standard, Thorough, Custom, Adaptive or Exhaustive
+# Optional libraries: python -m dopingflow.placement_worker install
+# max_candidates = 1024  # Custom and Adaptive
+# batch_size = 24
+# patience = 5
+# improvement_eV = 0.01
+# Exhaustive is available for native and dockonsurf only.
+# euler_points = 3       # DockOnSurf samples per Euler angle
+# oc_gap_A = 0.1         # Open Catalyst interstitial gap
 dissociate = true
 retain = 5
 window_eV = 0.5

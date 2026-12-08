@@ -1253,3 +1253,10 @@ Manual Molecule Preparation remains optional.
 See the [automatic Pd example](examples/surface_pourbaix/automatic_adsorption.toml)
 and [search and ranking conventions](docs/source/methods/surface_pourbaix.rst).
 Run `dopingflow adsorption-search -c input.toml` before the Pourbaix stage.
+
+Choose **DopingFlow**, **DockOnSurf**, **AdsorbML (FAIR-Chem placement)** or
+**Hybrid** in Automatic Adsorption. The optional libraries generate starting
+geometries. Your project calculator relaxes and ranks them. Install both with
+`python -m dopingflow.placement_worker install` after installing the molecular extra.
+Custom and Adaptive searches support larger budgets. For finite native and
+DockOnSurf grids, preview Exhaustive mode before running it.

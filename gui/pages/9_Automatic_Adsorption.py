@@ -6,7 +6,15 @@ import json
 import pandas as pd
 import streamlit as st
 import toml
-from dopingflow.automatic_adsorption import automatic_entry, run, BUDGETS
+from dopingflow.automatic_adsorption import (
+    automatic_entry,
+    run,
+    result_folder,
+    current_selection,
+)
+from dopingflow.placement_generators import GENERATORS, BUDGETS, INSTALL
+from dopingflow.placement_worker import PACKAGES, TARGET
+from importlib import metadata
 from dopingflow.surface_pourbaix_config import (
     parse_surface_pourbaix_config,
     discover_surface_pourbaix_targets,
@@ -46,12 +54,21 @@ def save():
 
 st.subheader("1. Molecule and surfaces")
 a, b = st.columns(2)
-name = a.text_input("Species name", "HCOOH")
-mode = b.radio("Molecular input", ["SMILES", "Upload", "File path"], horizontal=True)
+name = a.text_input("Species name", next(iter(entries), "HCOOH"))
+saved = entries.get(name, {})
+inputs = ["SMILES", "Upload", "File path"]
+if saved.get("ensemble") and saved.get("motif_dir") and (root / saved["xyz"]).is_file():
+    inputs.insert(0, "Saved ensemble")
+mode = b.radio("Molecular input", inputs, horizontal=True)
 data = ""
 source = "smiles"
-if mode == "SMILES":
-    data = st.text_input("SMILES", "O=CO")
+if mode == "Saved ensemble":
+    data = saved["xyz"]
+    st.caption(f"Reusing {data}. You can compare generators with identical conformers.")
+elif mode == "SMILES":
+    data = st.text_input(
+        "SMILES", saved.get("smiles", "O=CO" if name == "HCOOH" else "")
+    )
 elif mode == "Upload":
     file = st.file_uploader("XYZ, MOL or SDF", type=["xyz", "mol", "sdf"])
     if file:
@@ -86,62 +103,181 @@ except Exception as exc:
     targets = []
     st.warning(str(exc))
 st.subheader("2. Search")
-a, b, c = st.columns(3)
-effort = a.selectbox("Search effort", list(BUDGETS), index=1)
-retain = b.number_input("Distinct motifs to retain", 1, 100, 5)
-split = c.checkbox(
-    "Try single H dissociation",
-    help="Seed O–H, N–H, S–H and C–H cleavage with H remaining on the slab.",
+engine = st.radio(
+    "Generate starting structures with",
+    list(GENERATORS),
+    index=(
+        list(GENERATORS).index(saved["generator"])
+        if saved.get("generator") in GENERATORS
+        else 0
+    ),
+    format_func=GENERATORS.get,
+    horizontal=True,
 )
 st.caption(
-    f"Up to {BUDGETS[effort]} relaxations per slab. Automatic choices include conformers, binding atoms, pairs, sites, heights and orientations. Results are sampled minima."
+    {
+        "native": "Samples individual anchors, matched site pairs and random orientations.",
+        "dockonsurf": "Uses DockOnSurf Euler rotations around automatically chosen atoms and group centers.",
+        "adsorbml": "Uses Open Catalyst heuristic and random placements from FAIR-Chem. Your selected calculator performs relaxation. Optional DFT runs later in Surface Pourbaix.",
+        "hybrid": "Shares one relaxation budget across all three generators and ranks their structures together.",
+    }[engine]
 )
+required = (
+    list(PACKAGES) if engine == "hybrid" else ([engine] if engine != "native" else [])
+)
+missing = []
+for key in required:
+    package = PACKAGES[key].split("==")[0]
+    if not any(metadata.distributions(name=package, path=[str(TARGET / key)])):
+        try:
+            metadata.version(package)
+        except metadata.PackageNotFoundError:
+            missing.append(key)
+if missing:
+    st.warning(
+        "Install the missing placement libraries once in the DopingFlow environment, then refresh."
+    )
+    st.code(INSTALL + " " + " ".join(missing), language="bash")
+a, b, c = st.columns(3)
+efforts = list(BUDGETS) + ["Custom", "Adaptive"]
+if engine in ("native", "dockonsurf"):
+    efforts.append("Exhaustive")
+previous = saved.get("effort", "Standard")
+effort = a.selectbox(
+    "Search effort",
+    efforts,
+    index=efforts.index(previous) if previous in efforts else 1,
+)
+options = dict(generator=engine)
+retain = b.number_input(
+    "Distinct motifs to retain", 1, 100, int(saved.get("retain", 5))
+)
+split = c.checkbox(
+    "Try single H dissociation",
+    value=bool(saved.get("dissociate", False)),
+    help="Seed O–H, N–H, S–H and C–H cleavage with H remaining on the slab.",
+)
+if effort in BUDGETS:
+    st.caption(
+        f"Up to {BUDGETS[effort]} adsorption relaxations per slab, plus reference calculations."
+    )
+elif effort == "Exhaustive":
+    st.warning(
+        "Enumerates the full discrete placement grid without a relaxation cap. Preview the count first. A finer grid can be very expensive."
+    )
+else:
+    options["max_candidates"] = st.number_input(
+        "Maximum adsorption relaxations per slab",
+        min_value=1,
+        value=int(saved.get("max_candidates", 1024)),
+    )
+    if effort == "Adaptive":
+        st.caption(
+            "Stop when the lowest eligible energy stops improving across batches. Check the convergence plot and repeat with another seed."
+        )
 with st.expander("Advanced search settings"):
-    methods = ["Automatic", "MMFF94", "UFF"] + (
-        [] if source == "smiles" else ["Keep coordinates"]
+    if engine in ("dockonsurf", "hybrid"):
+        options["euler_points"] = st.number_input(
+            "DockOnSurf samples per Euler angle",
+            1,
+            8,
+            int(saved.get("euler_points", 3)),
+        )
+    if engine in ("adsorbml", "hybrid"):
+        options["oc_gap_A"] = st.number_input(
+            "Open Catalyst initial gap (Å)",
+            0.0,
+            4.99,
+            float(saved.get("oc_gap_A", 0.1)),
+        )
+    if effort == "Adaptive":
+        options["batch_size"] = st.number_input(
+            "Trials per batch", min_value=1, value=int(saved.get("batch_size", 24))
+        )
+        options["patience"] = st.number_input(
+            "Batches without improvement",
+            min_value=1,
+            value=int(saved.get("patience", 5)),
+        )
+        options["improvement_eV"] = st.number_input(
+            "Minimum improvement (eV)",
+            min_value=0.0,
+            value=float(saved.get("improvement_eV", 0.01)),
+            format="%.4f",
+        )
+    if effort == "Exhaustive":
+        options["grid_heights"] = st.text_input(
+            "Starting heights (Å)",
+            ", ".join(map(str, saved.get("heights_A", [1.6, 1.95, 2.3]))),
+        )
+        if engine == "native":
+            options["grid_tilts"] = st.text_input(
+                "Tilts (degrees)",
+                ", ".join(map(str, saved.get("tilts_deg", [0, 30, 60, 90]))),
+            )
+            options["grid_rotations"] = st.text_input(
+                "Single-anchor rotations (degrees)",
+                ", ".join(map(str, saved.get("rotations_deg", range(0, 360, 60)))),
+            )
+        st.caption(
+            "For additional orientations use a finer grid. Paired native anchors rotate around their shared axis using the tilt list."
+        )
+    if mode != "Saved ensemble":
+        methods = ["Automatic", "MMFF94", "UFF"] + (
+            [] if source == "smiles" else ["Keep coordinates"]
+        )
+        method = st.selectbox(
+            "Isolated conformers",
+            methods,
+            help="Automatic tries MMFF94, then UFF, then supplied file coordinates if needed. Regeneration uses the first file geometry. Keep coordinates accepts precomputed XYZ ensembles or the first 3D MOL/SDF record.",
+        )
+    window = st.number_input(
+        "Retain motifs within (eV)", 0.0, value=float(saved.get("window_eV", 0.5))
     )
-    method = st.selectbox(
-        "Isolated conformers",
-        methods,
-        help="Automatic tries MMFF94, then UFF, then supplied file coordinates if needed. Regeneration uses the first file geometry. Keep coordinates accepts precomputed XYZ ensembles or the first 3D MOL/SDF record.",
-    )
-    window = st.number_input("Retain motifs within (eV)", 0.0, value=0.5)
-    seed = st.number_input("Placement seed", 0, value=42)
+    seed = st.number_input("Placement seed", 0, value=int(saved.get("seed", 42)))
     st.caption(
         "For single atoms or externally optimized conformers use Keep coordinates. For manual anchors use Molecule Preparation."
     )
-overwrite = name not in entries or st.checkbox(
-    f"Update existing {name} geometry and search settings. Keep coverage and reservoir settings."
+overwrite = (
+    mode == "Saved ensemble"
+    or name not in entries
+    or st.checkbox(
+        f"Update existing {name} geometry and search settings. Keep coverage and reservoir settings."
+    )
 )
 a, b = st.columns(2)
 preview = a.button(
-    "Preview and save search", disabled=not targets or not data or not overwrite
+    "Preview and save search",
+    disabled=bool(missing) or not targets or not data or not overwrite,
 )
 launch = b.button(
     "Run automatic adsorption search",
     type="primary",
-    disabled=not targets or not data or not overwrite,
+    disabled=bool(missing) or not targets or not data or not overwrite,
 )
 if preview or launch:
     try:
-        spec = automatic_entry(
-            root,
-            name,
-            source,
-            data,
-            method,
-            effort=effort,
-            retain=retain,
-            dissociate=split,
-            window_eV=window,
-            seed=seed,
+        options.update(
+            effort=effort, retain=retain, dissociate=split, window_eV=window, seed=seed
         )
-        preparation = json.loads(
-            (root / spec["xyz"]).with_name("preparation.json").read_text()
-        )
-        st.info(
-            f"Preparation used {preparation['method']} and retained {len(preparation['relative_eV'])} geometries."
-        )
+        if mode == "Saved ensemble":
+            spec = dict(saved, **options)
+        else:
+            spec = automatic_entry(root, name, source, data, method, **options)
+        for field, key in [
+            ("grid_heights", "heights_A"),
+            ("grid_tilts", "tilts_deg"),
+            ("grid_rotations", "rotations_deg"),
+        ]:
+            if field in spec:
+                spec[key] = [float(x) for x in spec.pop(field).split(",")]
+        if mode != "Saved ensemble":
+            preparation = json.loads(
+                (root / spec["xyz"]).with_name("preparation.json").read_text()
+            )
+            st.info(
+                f"Preparation used {preparation['method']} and retained {len(preparation['relative_eV'])} geometries."
+            )
         for k, v in entries.get(name, {}).items():
             if k in (
                 "counts",
@@ -160,7 +296,9 @@ if preview or launch:
             root,
             only=name,
             dry_run=preview,
-            progress=lambda i, n, s: bar.progress(i / n, text=f"{s} · {i+1} of {n}"),
+            progress=lambda i, n, s: bar.progress(
+                i / n if n else 0, text=f"{s} · {i+1} of {n or 'full grid'}"
+            ),
         )
         bar.empty()
         st.dataframe(reports)
@@ -172,7 +310,7 @@ if preview or launch:
     except Exception as exc:
         st.error(str(exc))
 st.subheader("3. Ranked relaxed structures")
-from dopingflow.automatic_adsorption import slab_key
+
 from dopingflow.surface_pourbaix_sampling import resolve_placement_side
 from pymatgen.core import Structure
 
@@ -182,14 +320,44 @@ for species, spec in (cfg["adsorbates"] if targets else {}).items():
     for target in targets:
         slab = Structure.from_file(target.structure_path)
         side, _ = resolve_placement_side(slab, cfg)
-        folder = root / spec["motif_dir"] / slab_key(slab, side)
+        folder = result_folder(root, spec, slab, side)
         if not (folder / "ranking.csv").exists():
             continue
         st.markdown(f"**{species} on {target.surface_id}**")
         table = pd.read_csv(folder / "ranking.csv")
+        if "best_so_far_eV" in table:
+            details = json.loads((folder / "settings.json").read_text())
+            st.caption(
+                f"{GENERATORS[details['placement']['generator']]} · {len(table)} trials · {details['stop_reason']}"
+            )
+            with st.expander("Search convergence"):
+                history = table.sort_values("trial").set_index("trial")[
+                    "best_so_far_eV"
+                ]
+                if history.notna().any():
+                    st.line_chart(
+                        (history - history.min()).rename(
+                            "Best energy above final minimum (eV)"
+                        ),
+                        x_label="Trial",
+                    )
+                st.dataframe(
+                    table.groupby(["generator", "status"])
+                    .size()
+                    .rename("Trials")
+                    .reset_index(),
+                    hide_index=True,
+                )
         with st.expander("All trials, rejected structures and starting poses"):
             st.dataframe(table)
         if not (folder / "selected.json").exists():
+            continue
+        if not current_selection(
+            json.loads((folder / "selected.json").read_text()), spec
+        ):
+            st.warning(
+                "These trials used earlier search settings. Run the search again before using these motifs."
+            )
             continue
         ranked = table.dropna(subset=["file"]).sort_values("rank")
         st.caption(
@@ -206,6 +374,7 @@ for species, spec in (cfg["adsorbates"] if targets else {}).items():
             ranked[
                 [
                     "rank",
+                    *(["generator"] if "generator" in ranked else []),
                     "product",
                     "binding",
                     "relative_eV",

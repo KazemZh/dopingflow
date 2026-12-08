@@ -455,3 +455,10 @@ For routine searches start here. Supply a molecule, verify the surfaces and
 calculator, then run. Inspect ranked structures and download POSCAR files.
 Use Surface Pourbaix for coverage, reservoirs and potential/pH settings.
 The separate Molecule Preparation page provides manual overrides.
+
+Choose a generator in Automatic Adsorption. DopingFlow works by default.
+For DockOnSurf, AdsorbML placement or Hybrid, run
+`python -m dopingflow.placement_worker install` once in the project environment
+and refresh the page. Select Saved ensemble to compare generators on the
+same conformers. Advanced search settings contains the optional grid and
+convergence controls. See Search convergence beneath the ranked results.

@@ -439,7 +439,8 @@ Search controls
 * The raw trial cap limits attempts per composition. The arrangement cap
   limits distinct accepted starting coordinates. Check missing compositions.
   There is no symmetry or relaxed-minimum deduplication in mixed search.
-* The first counts table sets seed (42) and parent_trials (4) globally.
+* The first counts table sets coverage_seed and parent_trials (4) globally.
+  The coverage seed defaults to the placement seed (42).
   After screening, additional candidates combine favorable relaxed prefixes
   with single adsorbates in table order. Include count one for each species.
   Dry runs exclude these energy-dependent trials. Set parent_trials to zero
@@ -512,9 +513,8 @@ energies never enter CHE. Single-molecule sampling prioritizes unseen
 frames and warns about missed ones. Mixed arrangements remain sampled.
 Check poses_json and increase the arrangement cap when needed.
 
-This implementation uses RDKit and DopingFlow placement and relaxation.
-DockOnSurf and AdsorbML are methodological references. Neither package
-is invoked. A sampled minimum carries no guarantee of global optimality.
+The manual page prepares molecular geometries. Use Automatic Adsorption
+to select an external placement generator.
 
 Automatic adsorption search
 ---------------------------
@@ -526,7 +526,7 @@ surface results or enter slab paths. Verify the displayed calculator and
 exposed face. Save changes to those settings in Surface Pourbaix first.
 
 Enter a species name and SMILES, upload XYZ/MOL/SDF, or provide a file path.
-For formic acid use O=CO. Choose an effort and optionally try H dissociation.
+For formic acid use O=CO. Choose a generator and effort and optionally try H dissociation.
 Click **Run automatic adsorption search**. This saves the project and screens
 the chosen species on each selected slab. Repeat for additional species.
 Preview saves the inputs for a later cluster run. Transfer input.toml, slabs
@@ -548,11 +548,90 @@ structures. Automatic regeneration uses the first record and can change
 coordinates. GUI preparation tries MMFF94, UFF and finally supplied coordinates
 when available. Inspect inferred connectivity, especially for ions and radicals.
 
+Choosing a placement generator
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+DopingFlow remains the default. To enable the two optional generators
+run these commands in the same environment and account as the GUI or CLI::
+
+    python -m pip install -e ".[molecular]"
+    python -m dopingflow.placement_worker install
+
+Append dockonsurf or adsorbml to the second command to install only one.
+Repeat on a separate compute host unless the home directory is shared.
+The installer downloads pinned upstream wheels into separate directories
+under ~/.local/share/dopingflow/placement. It skips unrelated dependencies
+such as the old pymatgen version pinned by the full DockOnSurf workflow.
+The placement workers use DopingFlow's existing scientific dependencies.
+The GUI shows missing packages. A requested generator error stops the
+search. There is no silent substitution.
+
+Set generator in each automatic adsorbate table or use the GUI selector.
+
+* **native** samples single anchors and explicitly matches pairs to
+  compatible site pairs. This is useful for bidentate formate.
+* **dockonsurf** calls DockOnSurf 0.0.1 screening.ads_euler for molecules
+  and add_adsorbate for single atoms. It rotates about an atom or the
+  midpoint of a group on DopingFlow sites. A midpoint does not constrain
+  both atoms to separate sites. The default euler_points = 3 sets the
+  number of samples per Euler angle. DopingFlow handles overlap filtering,
+  optional H cleavage and relaxation. DockOnSurf job submission is unused.
+* **adsorbml** calls the Open Catalyst AdsorbateSlabConfig implementation
+  in fairchem-data-oc 1.0.2 with heuristic and random placements. It tags
+  the selected face, aligns heuristic starting anchors, samples continuous
+  random positions and uses oc_gap_A = 0.1 as the initial interstitial gap.
+  Open Catalyst chooses its own sites. A site index of -1 indicates an
+  external coordinate recorded in the pose. This option implements the
+  placement part of AdsorbML. It uses the project calculator and the
+  optional downstream DFT stage. It does not download pretrained models
+  or reproduce the complete published benchmark protocol.
+* **hybrid** interleaves all three streams under one shared budget. Both
+  optional libraries must be installed. Filtering and dissociation can
+  change the number accepted from each generator.
+
+All choices share conformer preparation, validation, ranking and coverage
+handoff. External libraries operate in short-lived processes. Only adsorbate
+coordinates are transferred back to the original slab. The selected generator
+applies to the single-molecule search. Subsequent coverage sampling still
+uses DopingFlow's parent combinations and independent placements.
+
+Use Saved ensemble to compare the same conformers. External generator results
+are separated by generator beneath motif_dir. Native paths remain unchanged.
+Re-run after changing settings. The current generator selects which retained
+motifs feed the Pourbaix calculation. Inspect ranking.csv for each trial's
+generator, package version, pose and best eligible energy so far.
+
+Search effort and convergence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+* Custom accepts max_candidates instead of a preset.
+* Adaptive uses that cap and checks the best eligible energy after batches
+  of batch_size = 24 trials. After the first eligible batch, patience = 5
+  eligible batches without a cumulative improvement exceeding
+  improvement_eV = 0.01 stop the search. Empty batches do not count.
+  Dry runs report the candidate count before energy-based stopping.
+  Inspect Search convergence and compare independent seeds. A plateau
+  cannot establish a global minimum.
+* Exhaustive removes the cap for finite grids. Preview the count and check
+  available compute time and disk space. Native iterates prepared frames,
+  requested anchor groups, representative primary sites, heights_A and
+  tilts_deg. For one anchor it loops over rotations_deg. For two it tries
+  each compatible second site in the nearest periodic image and rotates
+  about the pair axis using tilts_deg. DockOnSurf traverses its Euler grid
+  for every prepared frame, center, representative site and height. When
+  single-H cleavage is enabled all admissible same-face H sites are tried.
+  Overlaps and repeated coordinates are filtered. The grid excludes
+  continuous random offsets and unlisted conformations. FAIR-Chem and
+  Hybrid include continuous random sampling and offer no Exhaustive mode.
+
+See the `DockOnSurf paper <https://doi.org/10.1021/acs.jcim.1c00256>`_,
+`AdsorbML paper <https://doi.org/10.1038/s41524-023-01121-5>`_ and
+`Open Catalyst placement code <https://github.com/facebookresearch/fairchem/tree/main/src/fairchem/data/oc>`_.
+
 Sampling and ranking
 ~~~~~~~~~~~~~~~~~~~~
 
-* The search uses DopingFlow and RDKit directly. It does not require
-  DockOnSurf or AdsorbML. Each atom is a possible anchor. Non-H pairs
+* The native generator uses DopingFlow and RDKit. Each atom is a possible anchor. Non-H pairs
   separated by 1.4 to 4.5 angstrom in the first conformer are candidates
   for paired binding. Top, bridge and hollow sites come from the exposed
   layer. Symmetry permutations reduce equivalent primary sites. Compatible

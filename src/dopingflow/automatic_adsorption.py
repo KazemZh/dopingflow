@@ -13,11 +13,9 @@ from pymatgen.core import Structure
 from pymatgen.io.vasp import Poscar
 
 from dopingflow.conformer_preparation import prepare, xyz_text
-from dopingflow.molecular_search import pose
+from dopingflow.placement_generators import BUDGETS, placements, settings
 from dopingflow.surface_pourbaix_metal import _site_pool
 from dopingflow.surface_pourbaix_sampling import symmetry_permutations
-
-BUDGETS = {"Quick": 24, "Standard": 128, "Thorough": 512}
 
 
 def digest(obj):
@@ -142,37 +140,16 @@ def starts(slab, outer, normal, tangent, cfg, common, name, spec):
     if not reps:
         raise ValueError("No exposed adsorption sites found")
     rng = np.random.default_rng(spec.get("seed", 42))
-    budget = BUDGETS[spec.get("effort", "Standard")]
-    # Interleave conformers and site orbits before revisiting the same pair.
-    anchors = list(spec["anchors"])
-    rng.shuffle(anchors)
-    modes = [
-        (f, anchors[(r + j + f) % len(anchors)], site)
-        for r in range(len(anchors))
-        for j, site in enumerate(reps)
-        for f in range(len(spec["frames"]))
-    ]
+    config = settings(spec)
+    budget = config["limit"]
     seen = set()
     radii = covalent_radii[list(slab.atomic_numbers)]
     from ase.data import atomic_numbers
 
     mr = covalent_radii[[atomic_numbers[s] for s in spec["symbols"]]]
-    for trial in range(max(10 * budget, len(modes))):
-        frame, group, site = modes[trial % len(modes)]
-        result = pose(
-            slab, pool, dict(spec, anchors=[group]), rng, normal, tangent, frame, site
-        )
-        if result is None:
-            continue
-        xyz, info = result
-        if len(group) == 1 and trial % 7 == 6:
-            # Explore positions between ideal sites, including on distorted slabs.
-            offset = rng.uniform(-0.75, 0.75, 2) @ np.array(
-                [tangent, np.cross(normal, tangent)]
-            )
-            xyz = xyz + offset
-            info["offset_A"] = offset.tolist()
-            info["types"] = ["off-site"]
+    for xyz, info in placements(slab, outer, pool, reps, normal, tangent, spec, rng):
+        if xyz.shape != (len(mr), 3) or not np.isfinite(xyz).all():
+            raise ValueError("Placement returned invalid molecular coordinates")
         variants = [(xyz, info)]
         if spec.get("dissociate"):
             # Preserve all atoms. Seed a separate surface H for each X-H bond.
@@ -187,7 +164,11 @@ def starts(slab, outer, normal, tangent, cfg, common, name, spec):
                 ]
                 if len(neighbors) != 1:
                     continue
-                for j in rng.permutation(len(pool)):
+                for j in (
+                    range(len(pool))
+                    if config["exhaustive"]
+                    else rng.permutation(len(pool))
+                ):
                     kind, sign, point = pool[j]
                     if sign != info["side"]:
                         continue
@@ -214,7 +195,8 @@ def starts(slab, outer, normal, tangent, cfg, common, name, spec):
                             ),
                         )
                     )
-                    break
+                    if not config["exhaustive"]:
+                        break
         for coords, details in variants:
             frac = slab.lattice.get_fractional_coords(coords)
             if np.any(
@@ -237,20 +219,59 @@ def starts(slab, outer, normal, tangent, cfg, common, name, spec):
             yield singleton(
                 common, name, spec, outer, candidate, details, len(seen), "auto"
             )
-            if len(seen) >= budget:
+            if budget is not None and len(seen) >= budget:
                 return
 
 
-def imported(slab, side, outer, cfg, common, name, spec):
-    path = (
-        Path(cfg["root"]) / spec["motif_dir"] / slab_key(slab, side) / "selected.json"
+def result_folder(root, spec, slab, side):
+    folder = Path(root) / spec["motif_dir"]
+    engine = settings(spec)["generator"]
+    # Preserve pre-existing native paths and separate cross-generator comparisons.
+    if engine != "native":
+        folder = folder / engine
+    return folder / slab_key(slab, side)
+
+
+def selection_key(spec):
+    """Coverage counts and reservoir edits do not change the placement search."""
+    keys = (
+        "symbols",
+        "frames",
+        "anchors",
+        "site_types",
+        "tilts_deg",
+        "rotations_deg",
+        "pair_tolerance_A",
+        "random_fraction",
+        "dissociate",
+        "retain",
+        "window_eV",
+        "batch_size",
+        "patience",
+        "improvement_eV",
     )
+    return digest([settings(spec), {k: spec.get(k) for k in keys}])
+
+
+def current_selection(selected, spec):
+    return bool(
+        selected
+        and selected[0]["geometry"] == digest(spec["frames"])
+        and (
+            "selection_key" not in selected[0]
+            or selected[0]["selection_key"] == selection_key(spec)
+        )
+    )
+
+
+def imported(slab, side, outer, cfg, common, name, spec):
+    path = result_folder(cfg["root"], spec, slab, side) / "selected.json"
     if not path.exists():
         raise ValueError(
             f"Run adsorption-search for {name} on this slab and face first. Missing {path}"
         )
     selected = json.loads(path.read_text())
-    if not selected or selected[0]["geometry"] != digest(spec["frames"]):
+    if not current_selection(selected, spec):
         raise ValueError(
             f"Repeat adsorption-search for {name}. Missing or outdated motifs."
         )
@@ -352,24 +373,58 @@ def run(raw, root, only=None, dry_run=False, progress=None):
         )
         for name, spec in specs.items():
             cfg["adsorbates"] = {name: spec}
-            clean, *states = pb.enumerate_surface_states(slab, cfg)
-            if not states:
-                raise ValueError(f"No valid placements for {name}")
-            folder = (
-                Path(root)
-                / spec["motif_dir"]
-                / slab_key(slab, clean["resolved_placement_side"])
+            from dopingflow.surface_pourbaix_states import _inplane_unit
+            from dopingflow.surface_pourbaix_sampling import (
+                surface_normal,
+                exposed_sites,
             )
+
+            clean = pb.enumerate_surface_states(slab, dict(cfg, adsorbates={}))[0]
+            normal = surface_normal(slab)
+            outer = exposed_sites(
+                slab,
+                {s.specie.symbol for s in slab},
+                normal=normal,
+                placement_side=clean["resolved_placement_side"],
+                window_A=cfg["surface_window_A"],
+                selection_mode=cfg["surface_site_selection"],
+                layer_gap_A=cfg["surface_layer_gap_A"],
+            )
+            states = starts(
+                slab, outer, normal, _inplane_unit(slab, normal), cfg, {}, name, spec
+            )
+            config = settings(spec)
+            limit = config["limit"]
+            adaptive = config["effort"] == "Adaptive"
+            batch = spec.get("batch_size", 24)
+            patience = spec.get("patience", 5)
+            tolerance = spec.get("improvement_eV", 0.01)
+            best = np.inf
+            stale = 0
+            reason = "placement stream exhausted"
+            folder = result_folder(root, spec, slab, clean["resolved_placement_side"])
             reports.append(
                 dict(
                     surface=target.surface_id,
                     species=name,
-                    candidates=len(states),
+                    generator=config["generator"],
+                    candidates=0,
                     folder=str(folder),
                 )
             )
             if dry_run:
+                count = sum(1 for _ in states)
+                if not count:
+                    raise ValueError(f"No valid placements for {name}")
+                reports[-1]["candidates"] = count
                 continue
+            # Exercise the selected generator before loading expensive models
+            # or invalidating an earlier completed selection.
+            from itertools import chain
+
+            first = next(states, None)
+            if first is None:
+                raise ValueError(f"No valid placements for {name}")
             folder.mkdir(parents=True, exist_ok=True)
             manifest = folder / "selected.json"
             manifest.unlink(missing_ok=True)
@@ -379,12 +434,25 @@ def run(raw, root, only=None, dry_run=False, progress=None):
             valid = []
             work = folder / "screen" / digest(cfg["screen"])
             baseline = reference_baseline(pb, clean, spec, cfg, calc, fixed, work)
-            for i, state in enumerate(states):
+            for i, state in enumerate(chain([first], states)):
+                if adaptive and i and i % batch == 0 and valid:
+                    current = min(r["energy_eV"] for r in valid)
+                    if best - current > tolerance:
+                        best = current
+                        stale = 0
+                    elif any(r.get("contacts") for r in rows[-batch:]):
+                        stale += 1
+                    if stale >= patience:
+                        reason = "energy plateau"
+                        break
                 if progress:
-                    progress(i, len(states), target.surface_id)
+                    progress(i, limit, target.surface_id)
                 result = pb.screen_state(state, cfg, calc, fixed, work)
                 info = json.loads(state["poses_json"])[0]
                 row = dict(
+                    trial=i + 1,
+                    generator=info["generator"],
+                    package_version=info.get("version", ""),
                     state=state["state_id"],
                     pose=json.dumps(info),
                     status=result.get("status"),
@@ -428,6 +496,17 @@ def run(raw, root, only=None, dry_run=False, progress=None):
                 )
                 row["starting_sites"] = "+".join(info["types"])
                 valid.append(row)
+            states.close()
+            if not rows:
+                raise ValueError(f"No valid placements for {name}")
+            if limit is not None and len(rows) >= limit:
+                reason = "candidate limit"
+            reports[-1].update(candidates=len(rows), stop_reason=reason)
+            minimum = np.inf
+            for row in rows:
+                if row.get("contacts"):
+                    minimum = min(minimum, row["energy_eV"])
+                row["best_so_far_eV"] = minimum if np.isfinite(minimum) else None
             valid.sort(key=lambda r: r["energy_eV"])
             unique = []
             selected = []
@@ -456,11 +535,14 @@ def run(raw, root, only=None, dry_run=False, progress=None):
                         file=file,
                         pose=json.loads(row["pose"]),
                         geometry=digest(spec["frames"]),
+                        selection_key=selection_key(spec),
                     )
                 )
             (folder / "settings.json").write_text(
                 json.dumps(
                     dict(
+                        placement=config,
+                        stop_reason=reason,
                         calculator=cfg["screen"],
                         fixed=fixed,
                         source=str(target.structure_path),
@@ -469,6 +551,10 @@ def run(raw, root, only=None, dry_run=False, progress=None):
                         search={
                             k: spec.get(k)
                             for k in (
+                                "generator",
+                                "batch_size",
+                                "patience",
+                                "improvement_eV",
                                 "effort",
                                 "retain",
                                 "seed",

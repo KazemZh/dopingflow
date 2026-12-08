@@ -44,7 +44,7 @@ def align(a, b):
     return Rotation.align_vectors([b / np.linalg.norm(b)], [a / np.linalg.norm(a)])[0]
 
 
-def pose(slab, pool, spec, rng, normal, tangent, frame=None, site=None):
+def pose(slab, pool, spec, rng, normal, tangent, frame=None, site=None, partner=None):
     i = int(rng.integers(len(pool))) if site is None else site
     kind, sign, point = pool[i]
     n = sign * normal
@@ -64,7 +64,7 @@ def pose(slab, pool, spec, rng, normal, tangent, frame=None, site=None):
         axis = xyz[group[1]] - xyz[group[0]]
         choices = []
         for j, (_, side, other) in enumerate(pool):
-            if j == i or side != sign:
+            if j == i or side != sign or (partner is not None and j != partner):
                 continue
             f = slab.lattice.get_fractional_coords(other - point)
             d, image = slab.lattice.get_distance_and_image(np.zeros(3), f)
@@ -103,7 +103,8 @@ def pose(slab, pool, spec, rng, normal, tangent, frame=None, site=None):
 
 
 def search(slab, outer, normal, tangent, cfg, common, specs):
-    rng = np.random.default_rng(int(next(iter(specs.values())).get("seed", 42)))
+    first = next(iter(specs.values()))
+    rng = np.random.default_rng(int(first.get("coverage_seed", first.get("seed", 42))))
     pools = {}
     for name, spec in specs.items():
         exposed = [

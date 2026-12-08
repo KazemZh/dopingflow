@@ -753,12 +753,13 @@ with st.expander("Configuration & run controls", expanded=True):
             adsorbates = toml.loads(adsorbate_text)
             advanced = {k:v for k,v in adsorbates.items() if isinstance(v,dict) and "counts" in v}
             if advanced:
-                seed = st.number_input("Molecular sampling seed", min_value=0,
-                                       value=int(next(iter(advanced.values())).get("seed",42)))
+                first_spec = next(iter(advanced.values()))
+                seed = st.number_input("Coverage sampling seed", min_value=0,
+                                       value=int(first_spec.get("coverage_seed",first_spec.get("seed",42))))
                 parents = st.number_input("Additional parent combinations per composition", min_value=0, value=int(next(iter(advanced.values())).get("parent_trials",4)))
                 total = 1
                 for name, spec in advanced.items():
-                    spec["seed"] = int(seed)
+                    spec["coverage_seed"] = int(seed)
                     spec["parent_trials"] = int(parents)
                     total *= len(set(spec["counts"])) + 1
                 st.info(f"{total-1} nonempty compositions per slab before geometry filtering.")
