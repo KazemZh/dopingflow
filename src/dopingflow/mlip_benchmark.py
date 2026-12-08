@@ -246,7 +246,7 @@ def _memory_max(records, metric):
 def analyze(dataset, refs, predictions):
     import numpy as np
     groups = defaultdict(list)
-    regular = [r for r in dataset if not r["scaling"]]
+    regular = [r for r in dataset if not r["scaling"] and not r.get("energy_role")]
     for r in regular:
         if refs.get(r["id"], {}).get("status") == "ok":
             groups[tuple(sorted(r["geometry"]["numbers"]))].append(r["id"])
@@ -259,6 +259,8 @@ def analyze(dataset, refs, predictions):
         matched = 0
         successful = 0
         for r in dataset:
+            if r.get("energy_role"):
+                continue
             sid, n = r["id"], len(r["geometry"]["numbers"])
             p, ref = pred.get(sid, {}), refs.get(sid, {})
             if p.get("status") != "ok":
@@ -324,14 +326,18 @@ def pareto(rows, metric="relative_energy_mae"):
 
 
 def recommend(rows, energy_limit, force_limit, device, energy_metric="relative_energy_mae"):
-    if energy_metric not in ("relative_energy_mae", "raw_energy_mae"):
+    from dopingflow.benchmark_energies import ENERGY_METRICS
+    if energy_metric not in ENERGY_METRICS:
         raise ValueError("Invalid energy metric")
     if energy_limit is None and force_limit is None:
         return None  # Do not recommend a model without an accuracy requirement.
     eligible = [r for r in rows if r["device"] == device and r["complete"]
                 and r["median_seconds"] is not None
                 and (energy_limit is None or (r.get(energy_metric) is not None
-                     and r[energy_metric] <= energy_limit))
+                     and r[energy_metric] <= energy_limit
+                     and (energy_metric in ("relative_energy_mae", "raw_energy_mae") or
+                          (r.get(energy_metric.replace("_energy_mae","_count"),0) > 0 and
+                           r.get(energy_metric.replace("_energy_mae","_count")) == r.get(energy_metric.replace("_energy_mae","_expected"))))))
                 and (force_limit is None or (r.get("force_rmse") is not None
                      and r["force_rmse"] <= force_limit))]
     return min(eligible, key=lambda r: r["median_seconds"], default=None)
@@ -351,6 +357,9 @@ def run_benchmark(config_path, *, probe=False):
         atomic_json(output / "probe_status.json", statuses)
         return output
     dataset, refs = make_dataset(config, root)
+    from dopingflow.benchmark_energies import add_auxiliary, load_reactions, energy_analysis
+    dataset, refs = add_auxiliary(config, root, dataset, refs)
+    reactions = load_reactions(config, root, dataset)
     atomic_json(output / "dataset.json", dataset)
     atomic_json(output / "benchmark_config.json", config)
     statuses, predictions = [], []
@@ -366,6 +375,15 @@ def run_benchmark(config_path, *, probe=False):
         predictions.append((dict(j, _worker_memory={k: status.get(k) for k in MEMORY_METRICS}), values))
         statuses.append(status)
     details, summary, scaling, forces = analyze(dataset, refs, predictions)
+    energy_rows, diagnostics = [], []
+    for row, (job, pred) in zip(summary, predictions):
+        metrics, samples, notes = energy_analysis(dataset, refs, pred, config, reactions)
+        row.update(metrics)
+        identity = {"name":job["name"], "device":job["device"]}
+        energy_rows.extend({**identity, **sample} for sample in samples)
+        diagnostics.append({**identity, "diagnostics":notes})
+    atomic_json(output / "energy_diagnostics.json", diagnostics)
+    _write_csv(output / "energy_details.csv", energy_rows, ["name","device","metric","structure","dft","ml","error","units"])
     atomic_json(output / "status.json", statuses)
     atomic_json(output / "summary.json", summary)
     atomic_json(output / "pareto.json", pareto(summary))

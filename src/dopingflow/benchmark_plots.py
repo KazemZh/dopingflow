@@ -35,6 +35,16 @@ def figures(output):
         if not data.empty:
             result[metric] = px.bar(data, x="name", y=metric, color="device",
                                     barmode="group", title=title, hover_data=["matched", "reference_count", "complete"])
+    from dopingflow.benchmark_energies import ENERGY_METRICS
+    for metric, (label, unit) in ENERGY_METRICS.items():
+        if metric in result or metric not in s:
+            continue
+        data = s.dropna(subset=[metric])
+        if not data.empty:
+            kind = metric.replace("_energy_mae", "")
+            hover = [c for c in (kind+"_count", kind+"_expected") if c in data]
+            result[metric] = px.bar(data, x="name", y=metric, color="device", barmode="group",
+                                    title=f"{label} MAE ({unit})", hover_data=hover)
     def parity(data, x, y, title):
         data = data.dropna(subset=[x, y])
         if data.empty:
@@ -53,6 +63,13 @@ def figures(output):
         fig = parity(data, x, y, title)
         if fig is not None:
             result[key] = fig
+    energy_file = output / "energy_details.csv"
+    if energy_file.is_file():
+        energy = pd.read_csv(energy_file)
+        for kind, group in energy.groupby("metric"):
+            fig = parity(group, "dft", "ml", f"{kind.capitalize()} energy parity ({group.units.iloc[0]})")
+            if fig is not None:
+                result[kind+"_energy_parity"] = fig
     for metric, unit in (("relative_energy_mae","meV/atom"), ("force_rmse","eV/Å")):
         from dopingflow.mlip_benchmark import pareto
         data = s.dropna(subset=[metric, "median_seconds"]).copy()
