@@ -57,14 +57,33 @@ if "formation" in enabled:
     energy_options["elemental_references"] = st.text_input("Elemental reference structures (file or directory)", ec.get("elemental_references", ""))
     st.caption("One chosen elemental reference phase per element, e.g. Ce metal and O₂. All models and DFT evaluate the same reference geometries independently.")
 if "atomization" in enabled or "cohesive" in enabled:
-    energy_options["atomic_references"] = st.text_input("Isolated atom reference structures (file or directory)", ec.get("atomic_references", ""))
-    st.caption("One neutral atom per element. For GPAW execution provide fully periodic, converged vacuum boxes and appropriate initial magnetic moments. Atomic DFT calculations use gamma-point, spin-polarized settings. Some ML models cannot describe isolated atoms.")
+    atom_modes = ["automatic", "manual"]
+    old_mode = ec.get("atomic_reference_mode", "manual" if ec.get("atomic_references") else "automatic")
+    atomic_mode = st.radio("Isolated atom references", atom_modes,
+        index=atom_modes.index(old_mode) if old_mode in atom_modes else 0,
+        format_func=lambda v: "Generate automatically from benchmark structures" if v=="automatic" else "Use my own atomic references")
+    energy_options["atomic_reference_mode"] = atomic_mode
+    if atomic_mode == "automatic":
+        st.caption("DopingFlow detects all elements in the test dataset, creates one neutral atom for each and evaluates it independently with each model. GPAW uses spin polarization, Hund's rule and gamma-point sampling.")
+        with st.expander("Advanced atomic reference settings"):
+            energy_options["atomic_box_A"] = st.number_input("Cubic atomic reference box (Å)", min_value=10., value=float(ec.get("atomic_box_A",20.)), step=1.)
+            st.caption("Default: 20 Å side length. Test vacuum convergence and the atomic electronic state for quantitative accuracy; automatic Hund initialization is not a guaranteed ground state.")
+    else:
+        energy_options["atomic_references"] = st.text_input("Isolated atom reference structures (file or directory)", ec.get("atomic_references", ""))
+        st.caption("Provide one neutral atom per element with appropriate vacuum and initial magnetic moments.")
+    if mode == "import":
+        energy_options["calculate_missing_atomic_dft"] = st.checkbox(
+            "Calculate missing isolated-atom DFT references with GPAW",
+            value=bool(ec.get("calculate_missing_atomic_dft", False)),
+            help="Keeps imported test labels unchanged. Enable only if the selected GPAW XC, PAW reference convention and numerical settings are compatible with your imported DFT energies.")
+        st.caption("Import-only mode otherwise needs compatible atomic DFT labels. Hybrid/run mode evaluates missing atomic references automatically.")
+    st.caption("Some ML models cannot represent isolated atoms; unsupported calculations are reported, not assigned zero.")
 if "vacancy" in enabled or "adsorption" in enabled:
     energy_options["reaction_references"] = st.text_input("Additional reaction reference structures (optional)", ec.get("reaction_references", ""))
     energy_options["reaction_manifest"] = st.text_input("Balanced reaction CSV", ec.get("reaction_manifest", ""))
     st.download_button("Download reaction CSV example", "reaction_id,kind,structure_id,coefficient,normalize_by\nvac1,vacancy,defect.vasp:0,1,1\nvac1,vacancy,pristine.vasp:0,-1,1\nvac1,vacancy,O2.xyz:0,0.5,1\nads1,adsorption,adsorbed.vasp:0,1,1\nads1,adsorption,clean.vasp:0,-1,1\nads1,adsorption,molecule.xyz:0,-1,1\n", "reactions_example.csv", "text/csv")
     st.caption("Use filename:zero-based frame, or the full dataset ID if ambiguous. Negative coefficients are reactants; positive coefficients are products. Normalize by number of vacancies or adsorbed molecules. The code checks elemental balance, not the physical identity of the reaction.")
-st.caption("In import mode, reference geometries need matching DFT labels (inline or separate DFT dataset). Run/hybrid mode calculates missing labels. Missing references are reported, not assigned zero.")
+st.caption("In import mode, reference geometries need matching DFT labels unless the explicit atomic DFT option is enabled. Run/hybrid mode calculates missing labels. Missing references are reported, not assigned zero.")
 st.subheader("2. Environment mapping")
 env_rows = []
 for name in (*BACKENDS,"dft"):

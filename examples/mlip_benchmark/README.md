@@ -84,12 +84,17 @@ are diagnostic and hidden by default in the GUI.
   elements. Avoid near-duplicate configurations across calibration and test.
 - **Formation energy:** supply exactly one reference phase per element
   (e.g. Ce metal, O2). Each calculator evaluates the identical references.
-- **Atomization/cohesive energy:** supply one neutral isolated atom geometry per
-  element, with appropriate spin and vacuum box. Cohesive energy is the negative
-  of atomization energy per atom for periodic targets. GPAW execution uses a
-  fully periodic vacuum box, gamma point and spin polarization for isolated
-  atomic references; converge box and choose initial magnetic moments yourself.
-  ML models may not support isolated atoms. No reference energies are invented.
+- **Atomization/cohesive energy:** by default detect all elements in the test
+  dataset and automatically generate one neutral isolated atom per element in
+  a periodic cubic 20 Å box (adjustable). GPAW uses gamma-point sampling,
+  spin polarization and Hund-rule initialization for generated atoms. This
+  is a starting protocol, not proof of vacuum or electronic ground-state
+  convergence. Manual atomic references preserve supplied initial moments.
+  Cohesive energy is the negative of atomization energy per atom for periodic
+  targets. Some ML models cannot support isolated atoms; no energies are invented.
+  In import mode you may explicitly enable calculation of missing atomic DFT
+  references only if the imported labels use compatible GPAW energy conventions
+  and settings. Hybrid/run mode already evaluates missing references.
 - **Vacancy/adsorption energy:** supply a CSV of balanced reactions, using
   filename:frame identifiers (or full dataset IDs). Each reaction has
   reaction_id, kind, structure_id, coefficient, normalize_by.

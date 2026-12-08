@@ -70,6 +70,7 @@ def build(job):
                             kpts=tuple(d.get("kpts", [2, 2, 2])),
                             occupations=FermiDirac(float(d.get("smearing", 0.05))),
                             **({"spinpol": d["spinpol"]} if "spinpol" in d else {}),
+                            **({"hund": True, "symmetry": "off"} if d.get("atomic_hund") else {}),
                             txt=None)
     from dopingflow.ml_backends import normalize_backend_config, prepare_backend_runtime, build_ase_calculator
     backend, model, task = normalize_backend_config(backend=job["backend"],
@@ -155,7 +156,7 @@ def run(job, dataset, output, probe=False):
     for record in dataset:
         if job["backend"] == "gpaw" and record.get("scaling"):
             continue
-        key = digest([signature, record["geometry"], record.get("scaling", False), record.get("energy_role")] if record.get("energy_role") else [signature, record["geometry"], record.get("scaling", False)])
+        key = digest([signature, record["geometry"], record.get("scaling", False), record.get("energy_role"), bool(record.get("atomic_hund"))] if record.get("energy_role") else [signature, record["geometry"], record.get("scaling", False)])
         path = output / "cache" / (key + ".json")
         try:
             if job.get("resume", True) and path.exists():
@@ -169,8 +170,10 @@ def run(job, dataset, output, probe=False):
                     raise ValueError("GPAW PW benchmark currently requires a fully periodic cell.")
                 # Fresh calculator for every structure; one cold SCF, no restart reuse.
                 if record.get("energy_role") == "atomic":
-                    # User supplies a converged vacuum box and initial atomic spin.
-                    atom_job = dict(job, dft={**job["dft"], "kpts":[1,1,1], "spinpol":True})
+                    # GPAW initializes generated neutral atoms using Hund's rule;
+                    # manual references preserve the user's supplied magnetic moments.
+                    atom_job = dict(job, dft={**job["dft"], "kpts":[1,1,1], "spinpol":True,
+                                              "atomic_hund":bool(record.get("atomic_hund"))})
                     result = evaluate(build(atom_job)(), atoms, False)
                 else:
                     result = evaluate(calc(), atoms, job["stress"])

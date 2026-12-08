@@ -351,7 +351,8 @@ def run_benchmark(config_path, *, probe=False):
     output.mkdir(parents=True, exist_ok=True)
     selected = jobs(config, root)
     if probe:
-        if config.get("dft", {}).get("mode", "import") != "import":
+        if (config.get("dft", {}).get("mode", "import") != "import" or
+                config.get("energy_metrics", {}).get("calculate_missing_atomic_dft", False)):
             selected = [dft_job(config)] + selected
         statuses = [launch(j, e, root, output, [], True)[1] for j, e in selected]
         atomic_json(output / "probe_status.json", statuses)
@@ -364,7 +365,11 @@ def run_benchmark(config_path, *, probe=False):
     atomic_json(output / "benchmark_config.json", config)
     statuses, predictions = [], []
     missing = [r for r in dataset if not r["scaling"] and r["id"] not in refs]
-    if missing and config.get("dft", {}).get("mode", "import") != "import":
+    if config.get("dft", {}).get("mode", "import") == "import":
+        # Never silently mix imported DFT with new calculations; only the
+        # expressly enabled isolated-atom references may be evaluated.
+        missing = [r for r in missing if r.get("energy_role") == "atomic"] if config.get("energy_metrics", {}).get("calculate_missing_atomic_dft", False) else []
+    if missing:
         j, e = dft_job(config)
         values, status = launch(j, e, root, output, missing)
         refs.update(values)

@@ -563,6 +563,7 @@ def test_gui_optional_energy_metrics_saved(tmp_path, monkeypatch):
     next(w for w in app.multiselect if w.label == "Additional energy metrics").set_value(
         ["aligned","formation","atomization","cohesive","vacancy","adsorption"]).run()
     assert not app.exception
+    next(w for w in app.radio if w.label == "Isolated atom references").set_value("manual").run()
     for label, value in [
         ("Separate alignment calibration structures (file or directory)","calibration"),
         ("Elemental reference structures (file or directory)","elements"),
@@ -576,3 +577,49 @@ def test_gui_optional_energy_metrics_saved(tmp_path, monkeypatch):
     assert settings["elemental_references"] == "elements"
     assert settings["reaction_manifest"] == "reactions.csv"
     assert "atomization" in settings["enabled"]
+
+
+
+def test_auto_isolated_atoms_from_mixed_test_structures(tmp_path):
+    from ase import Atoms
+    from ase.io import write
+    from dopingflow.mlip_benchmark import make_dataset
+    from dopingflow.benchmark_energies import add_auxiliary
+    structures = [Atoms("CeO2", positions=[[0,0,0],[1,1,1],[2,2,2]],cell=[5,5,5],pbc=True),
+                  Atoms("SnO", positions=[[0,0,0],[1,1,1]],cell=[5,5,5],pbc=True)]
+    write(tmp_path/"data.extxyz",structures)
+    cfg = {"structures":"data.extxyz","dft":{"mode":"run"},
+           "energy_metrics":{"enabled":["atomization","cohesive"],"atomic_box_A":20}}
+    records, refs = make_dataset(cfg,tmp_path)
+    records, refs = add_auxiliary(cfg,tmp_path,records,refs)
+    atoms = [r for r in records if r.get("energy_role")=="atomic"]
+    assert {r["id"] for r in atoms} == {"atomic:auto_O:0","atomic:auto_Sn:0","atomic:auto_Ce:0"}
+    assert len(atoms)==3
+    for r in atoms:
+        assert r["atomic_hund"] is True
+        assert r["geometry"]["positions"] == [[10.,10.,10.]]
+        assert r["geometry"]["cell"] == [[20.,0.,0.],[0.,20.,0.],[0.,0.,20.]]
+        assert r["geometry"]["charges"] == [0.]
+        assert all(r["geometry"]["pbc"])
+    assert refs == {}
+
+
+def test_gui_atomic_generation_default(tmp_path, monkeypatch):
+    pytest.importorskip("streamlit")
+    pytest.importorskip("toml")
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+    import toml
+    monkeypatch.chdir(tmp_path)
+    page = Path(__file__).resolve().parents[1] / "gui/pages/0_MLIP_Benchmarking.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    next(w for w in app.multiselect if w.label=="Additional energy metrics").set_value(["atomization"]).run()
+    assert not app.exception
+    assert next(w for w in app.radio if w.label=="Isolated atom references").value=="automatic"
+    assert not any(w.label=="Isolated atom reference structures (file or directory)" for w in app.text_input)
+    next(w for w in app.button if w.label=="Save configuration").click().run()
+    assert not app.exception
+    config=toml.load(tmp_path/"benchmark.toml")["mlip_benchmark"]["energy_metrics"]
+    assert config["atomic_reference_mode"]=="automatic"
+    assert config["atomic_box_A"]==20
+    assert not config["calculate_missing_atomic_dft"]

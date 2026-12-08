@@ -45,6 +45,33 @@ def add_auxiliary(config, root, records, references):
                 if key in external and external[key] != label:
                     raise ValueError("Conflicting auxiliary DFT labels")
                 external[key] = label
+    # Generate a single neutral reference geometry for every element of the
+    # actual test set (not scaling replicas or calibration-only elements).
+    if enabled.intersection(("atomization", "cohesive")):
+        atomic_mode = options.get("atomic_reference_mode", "manual" if options.get("atomic_references") else "automatic")
+        if atomic_mode not in ("automatic", "manual"):
+            raise ValueError("Atomic reference mode must be automatic or manual")
+        if atomic_mode == "manual" and not options.get("atomic_references"):
+            raise ValueError("Manual atomic reference mode requires a reference file or directory")
+        if atomic_mode == "automatic":
+            from ase import Atoms
+            from ase.data import chemical_symbols
+            box = float(options.get("atomic_box_A", 20.0))
+            if not math.isfinite(box) or box < 10:
+                raise ValueError("Atomic reference cubic box must be finite and at least 10 Å")
+            elements = sorted({z for r in records if not r["scaling"] and not r.get("energy_role")
+                               for z in r["geometry"]["numbers"]})
+            for z in elements:
+                symbol = chemical_symbols[z]
+                atoms = Atoms(numbers=[z], positions=[[box/2]*3],
+                              cell=[box]*3, pbc=True, charges=[0.0], magmoms=[0.0])
+                g = geometry(atoms)
+                sid = f"atomic:auto_{symbol}:0"
+                records.append(dict(id=sid, geometry=g, category="atomic", scaling=False,
+                                    energy_role="atomic", atomic_hund=True,
+                                    atomic_reference_origin="automatic"))
+                if mode != "run" and _identity(g) in external:
+                    references[sid] = external[_identity(g)]
     roles = {"calibration": ("alignment_structures", {"aligned"}),
              "elemental": ("elemental_references", {"formation"}),
              "atomic": ("atomic_references", {"atomization", "cohesive"}),
@@ -52,6 +79,8 @@ def add_auxiliary(config, root, records, references):
     test_keys = {_identity(r["geometry"]) for r in records if not r["scaling"]}
     for role, (field, relevant) in roles.items():
         if not (enabled & relevant) or not options.get(field):
+            continue
+        if role == "atomic" and atomic_mode == "automatic":
             continue
         path = (root / Path(options[field]).expanduser()).resolve()
         seen = set()
@@ -170,7 +199,14 @@ def energy_analysis(dataset, refs, pred, config, reactions):
         from ase.data import chemical_symbols
         diagnostics[role] = dict(missing_atomic_numbers=missing, unavailable_atomic_numbers=unavailable,
                                  missing_elements=[chemical_symbols[z] for z in missing],
-                                 unavailable_elements=[chemical_symbols[z] for z in unavailable])
+                                 unavailable_elements=[chemical_symbols[z] for z in unavailable],
+                                 reference_energies_eV_per_atom={chemical_symbols[z]: {
+                                     "structure_id": sid,
+                                     "dft": refs[sid]["energy"]/n if _valid(refs,sid) else None,
+                                     "ml": pred[sid]["energy"]/n if _valid(pred,sid) else None,
+                                     "dft_error": refs.get(sid, {}).get("error"),
+                                     "ml_error": pred.get(sid, {}).get("error")}
+                                     for z,(sid,n) in inventory.items()})
         for r in regular:
             sid, counts = r["id"], _counts(r)
             if not (_valid(refs,sid) and _valid(pred,sid)) or not set(counts) <= set(inventory):
