@@ -115,3 +115,12 @@ def test_standalone_page_experimental_sources_and_missing_spc_visible(tmp_path, 
     spc.check().run()
     assert not app.exception
     assert any(w.label == "SPC device" for w in app.selectbox)
+
+
+
+def test_integrated_gui_pages_present():
+    pages = Path(__file__).resolve().parents[1] / "gui" / "pages"
+    for filename in ("0_MLIP_Benchmarking.py", "9_Automatic_Adsorption.py",
+                     "9_Molecule_Preparation.py", "9_Surface_Pourbaix.py",
+                     "11_Energy_Correction.py"):
+        assert (pages / filename).is_file()

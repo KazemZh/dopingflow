@@ -99,12 +99,15 @@ with c1:
     backend = choose("Backend", BACKEND_CHOICES, saved.get("backend", reference_backend), "batch_backend")
 model_lists = {"mace": list(get_mace_model_choices()), "uma": list(UMA_MODEL_CHOICES),
                "grace": list(GRACE_MODEL_CHOICES), "m3gnet": ["default"]}
+if backend in ("dpa4", "dpa4c"):
+    from dopingflow.dpa_models import get_dpa_model_choices, available_dpa_deployments
+    model_lists[backend] = [*get_dpa_model_choices(backend), *available_dpa_deployments(backend)]
 choices = model_lists[backend]
 if backend == reference_backend and signature.get("model") and signature["model"] not in choices:
     # A custom or older checkpoint is selectable if already registered in the reference cache.
     choices.append(signature["model"])
 with c2:
-    model = choose("Model", choices, saved.get("model") if saved.get("backend") == backend else signature.get("model"), f"batch_model_{backend}")
+    model = choose("Model", choices or [""], saved.get("model") if saved.get("backend") == backend else signature.get("model"), f"batch_model_{backend}")
 with c3:
     heads = list(get_mace_head_choices(model)) if backend == "mace" else list(UMA_TASK_CHOICES) if backend == "uma" else []
     if backend == reference_backend and model == signature.get("model") and signature.get("task") and signature["task"] not in heads:

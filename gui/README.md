@@ -462,3 +462,7 @@ For DockOnSurf, AdsorbML placement or Hybrid, run
 and refresh the page. Select Saved ensemble to compare generators on the
 same conformers. Advanced search settings contains the optional grid and
 convergence controls. See Search convergence beneath the ranked results.
+
+### Independent energy correction
+
+Open **Energy Correction** to fit M0/M1/CCE using compatible references, select experimental data, import stored energies or evaluate missing energies via SPC. This page coexists with MLIP Benchmarking, Molecule Preparation and Automatic Adsorption.
