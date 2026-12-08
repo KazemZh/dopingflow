@@ -89,7 +89,7 @@ def corrections_apply_cmd(
     config: Path = typer.Option(Path("input.toml"), "-c", "--config", exists=True),
     verbose: bool = typer.Option(False, "--verbose", help="More detailed logs"),
 ) -> None:
-    """Apply fitted M0/M1/CCE to external stored energies (no calculator)."""
+    """Fit/apply M0/M1/CCE to external structures; optional missing-energy SPC."""
     from dopingflow.correction_batch import run_corrections_apply_from_toml
 
     _init(config, verbose)

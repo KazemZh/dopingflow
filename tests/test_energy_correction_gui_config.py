@@ -88,3 +88,30 @@ def test_gui_app_contains_explicit_reference_oxygen_and_advanced_correction_cont
     assert 'vac["oxygen_reference_mode"]' in source
     assert 'vac["delta_mu_O_min_eV"]' in source
     assert 'vac["delta_mu_O_max_eV"]' in source
+
+
+
+def test_standalone_page_experimental_sources_and_missing_spc_visible(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "input.toml").write_text(
+        '[references]\nbackend = "mace"\nmodel = "small"\n'
+        '[energy_correction_batch]\nstructures_dir = "external"\n'
+    )
+    directory = tmp_path / "external"
+    directory.mkdir()
+    (directory / "ceria.vasp").write_text("geometry fixture for directory preview")
+    page = Path(__file__).resolve().parents[1] / "gui" / "pages" / "11_Energy_Correction.py"
+    app = AppTest.from_file(str(page), default_timeout=30).run()
+    assert not app.exception
+    source = next(w for w in app.radio if w.label == "Experimental data source")
+    assert source.options == ["Kingsbury database", "Kingsbury + user experimental references",
+                              "User experimental references only"]
+    source.set_value("custom").run()
+    assert not app.exception
+    assert any(w.label == "Path to experimental enthalpy CSV" for w in app.text_input)
+    spc = next(w for w in app.checkbox if w.label.startswith("Calculate missing energies"))
+    spc.check().run()
+    assert not app.exception
+    assert any(w.label == "SPC device" for w in app.selectbox)

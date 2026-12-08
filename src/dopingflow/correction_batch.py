@@ -144,7 +144,7 @@ def _load_batch_model(root: Path, ref: Mapping[str, Any], family: str,
 
 
 def read_target(path: Path, frame: str, supplied_energy: str, *, allow_missing: bool = False):
-    """Read final geometry and stored energy; never call a calculator."""
+    """Read geometry and stored energy, or return None for an opted-in missing energy."""
     energy = supplied_energy
     if path.suffix.lower() in {".xyz", ".extxyz", ".traj"}:
         from ase.io import read

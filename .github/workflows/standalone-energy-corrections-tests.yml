@@ -19,4 +19,4 @@ jobs:
       - name: Compile
         run: python -m py_compile src/dopingflow/correction_batch.py src/dopingflow/correction_batch_auto.py src/dopingflow/correction_batch_spc.py src/dopingflow/correction_workflow.py src/dopingflow/cli.py gui/pages/11_Energy_Correction.py
       - name: Run correction tests
-        run: pytest -q tests/test_correction_batch.py tests/test_correction_calibration.py tests/test_energy_corrections.py tests/test_correction_model_selection.py tests/test_corrected_formation.py tests/test_mace_backend.py
+        run: pytest -q tests/test_correction_batch.py tests/test_correction_calibration.py tests/test_energy_corrections.py tests/test_correction_model_selection.py tests/test_corrected_formation.py tests/test_mace_backend.py tests/test_energy_correction_gui_config.py
