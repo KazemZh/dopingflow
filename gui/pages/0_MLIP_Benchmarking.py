@@ -9,7 +9,7 @@ import toml
 from dopingflow.gpaw_xc import xc_input, normalize_xc
 
 from dopingflow.mlip_benchmark import BACKENDS, recommend, run_benchmark, prepare_benchmark, status_sections
-from dopingflow.benchmark_plots import figures
+from dopingflow.benchmark_plots import figures, grouped_figures
 from dopingflow.benchmark_energies import ENERGY_METRICS, OPTIONAL
 from dopingflow.environments import discover_conda_environments, run_worker
 from dopingflow.benchmark_catalog import (FAMILY_LABELS, CUSTOM, DEFAULTS, fallback_choices,
@@ -391,14 +391,17 @@ def render_status(label, status_path, latest):
                     st.info("Worker did not create a log. Check environment mapping.")
 
 
-for label, status_path, latest in status_sections(output):
-    if latest:
-        st.markdown("**Latest operation: " + label + "**")
-        render_status(label, status_path, latest)
-    else:
-        with st.expander("Earlier " + label.lower() + " results (historical)"):
+def render_worker_statuses():
+    for label, status_path, latest in status_sections(output):
+        if latest:
+            st.markdown("**Latest operation: " + label + "**")
             render_status(label, status_path, latest)
+        else:
+            with st.expander("Earlier " + label.lower() + " results (historical)"):
+                render_status(label, status_path, latest)
+
 if not (output/"summary.json").exists():
+    render_worker_statuses()
     st.info("Run a benchmark to view results.")
     st.stop()
 rows = json.loads((output/"summary.json").read_text())
@@ -418,6 +421,27 @@ if manifest_path.is_file():
         st.caption("DFT reference mode: imported labels (XC not independently verified).")
     else:
         st.caption(f"DFT reference mode: {previous_mode}; GPAW XC: {previous_dft.get('xc', 'PBE')}. Imported labels, if any, are not independently verified.")
+plot_set = figures(output)
+show_raw = st.checkbox("Show raw total energy diagnostics", value=False)
+if not plot_set:
+    st.warning("No plottable metrics are available. Review the per-structure results and worker logs below.")
+for heading, items in grouped_figures(plot_set, show_raw=show_raw):
+    st.markdown("### " + heading)
+    for key, fig in items:
+        st.plotly_chart(fig,use_container_width=True, key="benchmark_plot_"+key)
+        file = output/"plots"/(key+".html")
+        if file.exists():
+            st.download_button("Download interactive plot",file.read_bytes(),file_name=file.name,key=key)
+st.markdown("### Summary and model recommendation")
+notes_file = output / "energy_diagnostics.json"
+if notes_file.is_file():
+    with st.expander("Energy reference coverage and alignment diagnostics"):
+        st.json(json.loads(notes_file.read_text()))
+energy_file = output / "energy_details.csv"
+if energy_file.is_file():
+    with st.expander("Additional energy metrics — individual samples"):
+        st.dataframe(pd.read_csv(energy_file), use_container_width=True)
+        st.download_button("Download energy comparison CSV", energy_file.read_bytes(), file_name=energy_file.name)
 st.caption("Only models with a DFT reference and successful prediction for every benchmark structure qualify for recommendations. Relative errors require at least two structures of the same composition.")
 st.dataframe(rows, use_container_width=True, column_config={
     "peak_ram_mib": st.column_config.NumberColumn("Peak RAM (MiB)", format="%.1f"),
@@ -468,25 +492,6 @@ if best:
             st.caption("Example relaxation settings; copy manually and use the selected model's environment. This does not modify other workflow stages.")
 else:
     st.info("No complete model meets the selected accuracy requirements. Review coverage and errors above; plots are independent of these thresholds.")
-st.subheader("5. Benchmark plots")
-show_raw = st.checkbox("Show raw total energy diagnostics", value=False)
-notes_file = output / "energy_diagnostics.json"
-if notes_file.is_file():
-    with st.expander("Energy reference coverage and alignment diagnostics"):
-        st.json(json.loads(notes_file.read_text()))
-energy_file = output / "energy_details.csv"
-if energy_file.is_file():
-    with st.expander("Additional energy metrics — individual samples"):
-        st.dataframe(pd.read_csv(energy_file), use_container_width=True)
-        st.download_button("Download energy comparison CSV", energy_file.read_bytes(), file_name=energy_file.name)
-plot_set = figures(output)
-if not plot_set:
-    st.warning("No plottable metrics are available. Review the per-structure results and worker logs above. Rerun older benchmarks to generate the new coverage and timing summaries.")
-for key, fig in plot_set.items():
-    if not show_raw and key in ("raw_energy_mae", "raw_energy_parity"):
-        continue
-    st.plotly_chart(fig,use_container_width=True, key="benchmark_plot_"+key)
-    file = output/"plots"/(key+".html")
-    if file.exists():
-        st.download_button("Download interactive plot",file.read_bytes(),file_name=file.name,key=key)
 st.download_button("Download summary CSV",(output/"summary.csv").read_bytes(),file_name="summary.csv")
+st.markdown("### Worker status and logs")
+render_worker_statuses()

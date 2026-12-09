@@ -2,6 +2,37 @@
 from pathlib import Path
 
 
+def grouped_figures(plots, *, show_raw=False):
+    """Display every available plot once, with accuracy before performance."""
+    from dopingflow.benchmark_energies import ENERGY_METRICS
+    energy_keys = []
+    for metric in ENERGY_METRICS:
+        kind = metric.removesuffix("_energy_mae")
+        if kind == "raw" and not show_raw:
+            continue
+        energy_keys.extend((metric, "energy_parity" if kind == "relative" else kind+"_energy_parity"))
+    energy_keys.append("energy_heatmap")
+    groups = [
+        ("Energy accuracy", energy_keys),
+        ("Force accuracy", ["force_rmse", "force_parity", "force_distribution", "category_heatmap"]),
+        ("Stress accuracy", ["stress_rmse"]),
+        ("Computational performance", ["median_seconds", "median_dft_speedup", "dft_timing",
+                                       "pareto_relative_energy_mae", "pareto_force_rmse", "scaling"]),
+        ("Memory consumption", ["peak_ram_mib", "peak_gpu_mib", "peak_torch_reserved_mib",
+                                "scaling_peak_ram_mib", "scaling_peak_gpu_mib"]),
+        ("Calculation coverage", ["coverage"]),
+    ]
+    used = {"raw_energy_mae", "raw_energy_parity"} if not show_raw else set()
+    for title, keys in groups:
+        items = [(k, plots[k]) for k in keys if k in plots and k not in used]
+        used.update(k for k, _ in items)
+        if items:
+            yield title, items
+    remaining = [(k, v) for k, v in plots.items() if k not in used]
+    if remaining:
+        yield "Other results", remaining
+
+
 def figures(output):
     import pandas as pd
     import plotly.express as px
