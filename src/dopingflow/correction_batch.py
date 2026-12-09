@@ -140,7 +140,10 @@ def _load_batch_model(root: Path, ref: Mapping[str, Any], family: str,
     _validate_active_model_semantics(model)
     return model, {"path": str(path), "fit_id": model.fit_id, "binding": binding,
                    "model_hash": content_hash(model.to_dict()),
-                   "terms": list(model.correction_terms)}
+                   "terms": list(model.correction_terms),
+                   "calibration_formulas": list(model.calibration_formulas),
+                   **({"calibration_strategy": (model.selection_metadata or {}).get("calibration_strategy", "general"),
+                       "warning": (model.selection_metadata or {}).get("warning")} if family in ("m0", "m1") else {})}
 
 
 def read_target(path: Path, frame: str, supplied_energy: str, *, allow_missing: bool = False):
@@ -238,6 +241,10 @@ def vacancy_count(parent: Structure, defect: Structure) -> int:
 
 
 def correction_application(model, structure: Structure, states_path: Path | None):
+    if (model.selection_metadata or {}).get("calibration_strategy") == "system_specific":
+        counts = structure.composition.get_el_amt_dict()
+        if "O" not in counts or set(counts) - {"O"} != set(model.target_elements):
+            raise ValueError("Target chemistry outside system-specific fitted oxide scope")
     if model.model_family == "cce":
         from dopingflow.cce import _site_states
         structure = structure.copy()
@@ -441,6 +448,9 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                         raise ValueError("Target chemistry outside fitted M1 scope")
                 app = correction_application(model, decorated.get(sid, structure) if family == "cce" else structure, states)
                 selected_models[sid, family] = model
+                if (model.selection_metadata or {}).get("calibration_strategy") == "system_specific":
+                    result[prefix+"calibration_strategy"] = "system_specific"
+                    result[prefix+"calibration_warning"] = (model.selection_metadata or {}).get("warning")
                 if family == "cce":
                     result["cce_oxidation_state_source"] = str(states) if states else "automatic_or_structure_decorated"
                     if states:
@@ -520,6 +530,7 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         "directory_input_hash": content_hash(entries) if directory_mode else None,
         "backend_signature": signature, "models": model_info,
         "calculate_missing_energies": calculate_missing,
+        "composition_calibration_strategy": cfg.get("composition_calibration_strategy", "general"),
         "elemental_energies_eV_per_atom": elements, "mu_O_eV": mu_o,
         "delta_mu_O_eV": delta_mu, "rows": output_rows,
         "uncertainty_scope": "fitted parameter covariance only",

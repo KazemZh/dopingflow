@@ -98,8 +98,11 @@ def fit_scope(raw: Mapping[str, Any], root: Path, ref: Mapping[str, Any],
     if batch.get("experimental_data"):
         correction["experimental_data"] = batch["experimental_data"]
     cfg["energy_correction"] = correction
-    cfg["_batch_correction_cache_key"] = content_hash({"family": family, "elements": elements,
-        "states": states, "correction": correction, "reference": signature})
+    cache_payload = {"family": family, "elements": elements,
+        "states": states, "correction": correction, "reference": signature}
+    if family in ("m0", "m1") and batch.get("composition_calibration_strategy") == "system_specific":
+        cache_payload["composition_calibration_strategy"] = "system_specific"
+    cfg["_batch_correction_cache_key"] = content_hash(cache_payload)
     parse_oxygen_thermodynamics_config(cfg)
     output = run_corrections_fit(cfg, root)
     if output is None:
@@ -126,7 +129,10 @@ def fit_scope(raw: Mapping[str, Any], root: Path, ref: Mapping[str, Any],
         _validate_active_model_semantics(model)
         result[name] = (model, {"path": str(path), "fit_id": model.fit_id,
             "terms": list(model.correction_terms), "calibration_formulas": list(model.calibration_formulas),
-            "experimental_dataset": model.experimental_dataset, "fit_metrics": dict(model.fit_metrics)})
+            "experimental_dataset": model.experimental_dataset, "fit_metrics": dict(model.fit_metrics),
+            **({"calibration_strategy": (model.selection_metadata or {}).get("calibration_strategy", "general"),
+                "warning": (model.selection_metadata or {}).get("warning"),
+                "target_elements": list(model.target_elements)} if name in ("m0", "m1") else {})})
     return result
 
 
@@ -137,7 +143,28 @@ def prepare_automatic_models(raw, root, ref, signature, methods, targets, rows):
     explicit = batch.get("model_paths", {})
     automatic = [m for m in methods if not explicit.get(m)]
     composition = [m for m in automatic if m in ("m0", "m1")]
-    if composition and targets:
+    strategy = batch.get("composition_calibration_strategy", "general")
+    if strategy not in ("general", "system_specific"):
+        raise ValueError("composition_calibration_strategy must be general or system_specific")
+    if composition and targets and strategy == "system_specific":
+        groups = {}
+        for sid, (structure, _, _) in targets.items():
+            groups.setdefault(cation_symbols(structure), []).append(sid)
+        for name in composition:
+            scopes = {}
+            for elements, ids in groups.items():
+                scope = "+".join(elements)
+                try:
+                    model, item = fit_scope(raw, root, ref, signature, name, elements)[name]
+                    scopes[scope] = item
+                    for sid in ids:
+                        chosen[sid, name] = model
+                except Exception as exc:
+                    scopes[scope] = {"error": str(exc)}
+                    for sid in ids:
+                        rows[sid][name + "_calibration_error"] = str(exc)
+            info[name] = next(iter(scopes.values())) if len(scopes) == 1 else {"scopes": scopes}
+    elif composition and targets:
         elements = tuple(sorted({e for s, _, _ in targets.values() for e in cation_symbols(s)}))
         try:
             family = "auto" if "m1" in composition else "m0"

@@ -141,6 +141,16 @@ methods = st.multiselect("Correction methods", ["m0", "m1", "cce"],
 st.subheader("3. Calibration and corrections")
 auto = st.checkbox("Automatically identify references and fit correction models", value=bool(batch.get("auto_calibrate", True)))
 st.caption("Automatic calibration reuses phase-matched Reference Build energies by default.")
+if auto and any(m in ("m0", "m1") for m in methods):
+    strategy = choose("M0/M1 calibration strategy", ["general", "system_specific"],
+                      batch.get("composition_calibration_strategy", "general"), "batch_comp_strategy",
+                      format_func=lambda v: {"general": "General / transferable (strict validation)",
+                                             "system_specific": "System-specific (limited references)"}[v])
+    batch["composition_calibration_strategy"] = strategy
+    if strategy == "system_specific":
+        st.warning("System-specific M0/M1 fits use only references in the target chemistry. "
+                   "Full rank and conditioning are required; independent validation may be unavailable. "
+                   "An exact fit does not demonstrate predictive accuracy. CCE is unchanged.")
 ids = [str(row["structure_id"]) for row in entries if row.get("structure_id") and not row.get("import_error")]
 parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
                 batch.get("parent_id", ""), "batch_parent",
@@ -151,7 +161,10 @@ with st.expander("Advanced settings"):
         batch["spc_gpu_id"] = int(st.number_input("SPC GPU ID", min_value=0, value=int(batch.get("spc_gpu_id", 0)), step=1))
         batch["spc_omp_threads"] = int(st.number_input("SPC CPU threads", min_value=1, value=int(batch.get("spc_omp_threads", 1)), step=1))
     if auto:
-        batch["composition_calibration_selection"] = choose("M0/M1 calibration structures", ["references", "directory", "manifest", "phase_resolved"], batch.get("composition_calibration_selection", "references"), "batch_comp_calibration")
+        comp_choices = ["references", "directory", "manifest"]
+        if batch.get("composition_calibration_strategy", "general") != "system_specific":
+            comp_choices.append("phase_resolved")
+        batch["composition_calibration_selection"] = choose("M0/M1 calibration structures", comp_choices, batch.get("composition_calibration_selection", "references"), "batch_comp_calibration_" + batch.get("composition_calibration_strategy", "general"))
         batch["cce_calibration_selection"] = choose("CCE calibration structures", ["references", "directory", "manifest", "phase_resolved"], batch.get("cce_calibration_selection", "references"), "batch_cce_calibration")
         st.caption("Non-reference modes can evaluate new calibration structures; phase_resolved can access online structure databases. Existing calibration paths are taken from the Energy correction configuration.")
     else:
@@ -200,11 +213,15 @@ if csv_path.is_file():
                 st.warning(f"{family.upper()}: {item['error']}")
             elif item.get("calibration_formulas"):
                 st.success(f"{family.upper()}: {', '.join(item['calibration_formulas'])}")
+            if item.get("warning"):
+                st.warning(f"{family.upper()}: {item['warning']}")
             for scope, detail in item.get("scopes", {}).items():
                 if "error" in detail:
                     st.warning(f"{family.upper()} {scope}: {detail['error']}")
                 else:
                     st.success(f"{family.upper()} {scope}: {detail.get('fit_id')} — {', '.join(detail.get('calibration_formulas', []))}")
+                    if detail.get("warning"):
+                        st.warning(f"{family.upper()} {scope}: {detail['warning']}")
     for title, suffix, raw_col in (
         ("Formation enthalpy (eV/atom)", "formation_eV_per_atom", "formation_raw_eV_per_atom"),
         ("Vacancy formation energy (eV/supercell)", "vacancy_eV", "vacancy_raw_eV"),

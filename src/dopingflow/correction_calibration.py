@@ -993,6 +993,34 @@ def _calibration_rows_for_terms(
     return featured
 
 
+SYSTEM_SPECIFIC_WARNING = (
+    "System-specific fit: limited independent validation; exact calibration is not evidence "
+    "of predictive accuracy. Parameter covariance excludes model discrepancy. "
+    "Use only for the fitted cation chemistry."
+)
+
+
+def system_specific_terms(rows, family, elements):
+    """Require independent, ordinary-oxide observations within the requested scope."""
+    if family not in {"m0", "m1"}:
+        raise ValueError("System-specific calibration requires an explicit M0 or M1 family")
+    scope, seen, covered = set(elements), set(), set()
+    if not scope:
+        raise ValueError("System-specific calibration requires a cation scope")
+    for row in rows:
+        comp = Composition(str(row["formula"]))
+        cations = set(comp.get_el_amt_dict()) - {"O"}
+        if row.get("oxide_type") != "oxide" or "O" not in comp or not cations or not cations <= scope:
+            raise ValueError(f"Calibration formula {comp.reduced_formula} is not an ordinary oxide in the target scope")
+        if comp.reduced_formula in seen:
+            raise ValueError(f"Duplicate calibration formula {comp.reduced_formula}; use one independent observation per formula")
+        seen.add(comp.reduced_formula)
+        covered.update(cations)
+    if covered != scope:
+        raise ValueError("Missing system-specific calibration coverage for: " + ", ".join(sorted(scope - covered)))
+    return ("oxide",) + (tuple("oxide_cation:" + e for e in sorted(scope)) if family == "m1" else ())
+
+
 def run_corrections_fit(
     raw_cfg: Mapping[str, Any],
     root: Path,
@@ -1052,6 +1080,15 @@ def run_corrections_fit(
 
     output_dir = model_directory(root, backend_signature)
     batch_key = raw_cfg.get("_batch_correction_cache_key")
+    system_specific = (
+        batch_key is not None
+        and config.model_family in {"m0", "m1"}
+        and raw_cfg.get("energy_correction_batch", {}).get("composition_calibration_strategy") == "system_specific"
+    )
+    if system_specific and not config.target_elements:
+        raise ValueError("System-specific calibration requires a nonempty target cation scope")
+    if system_specific and config.calibration_selection == "phase_resolved":
+        raise ValueError("System-specific calibration uses references, directory or manifest; choose general calibration for automatic phase expansion")
     if batch_key is not None:
         if not isinstance(batch_key, str) or len(batch_key) != 64 or any(c not in "0123456789abcdef" for c in batch_key):
             raise ValueError("Invalid internal batch correction cache key")
@@ -1063,7 +1100,8 @@ def run_corrections_fit(
         manifest_records, rejected = _directory_records(config, experimental, output_dir)
     elif config.calibration_selection == "references":
         manifest_records, rejected = select_references(
-            reference_data, experimental, config, relaxation_signature, output_dir)
+            reference_data, experimental, config, relaxation_signature, output_dir,
+            **({"scope_elements": config.target_elements} if system_specific else {}))
     else:
         manifest_records = load_calibration_manifest(config, root)
     expansion_snapshot: dict[str, Any] | None = None
@@ -1080,6 +1118,16 @@ def run_corrections_fit(
             output_dir / CALIBRATION_EXPANSION_FILENAME,
             expansion_snapshot,
         )
+    if system_specific:
+        scoped_records = []
+        for record in manifest_records:
+            composition = Composition(record["formula"])
+            cations = set(composition.get_el_amt_dict()) - {"O"}
+            if "O" in composition and cations and cations <= set(config.target_elements):
+                scoped_records.append(record)
+            else:
+                rejected.append({"formula": record["formula"], "reason": "outside_system_specific_scope"})
+        manifest_records = scoped_records
     elemental_energies = _elemental_reference_energies(
         reference_data,
         relaxation_signature,
@@ -1442,7 +1490,24 @@ def run_corrections_fit(
     }
     selection_report: dict[str, Any] | None = None
     selection_run_hash = ""
-    if config.uses_model_selection:
+    if system_specific:
+        selected_family = config.model_family
+        selected_terms = system_specific_terms(calibration_rows, selected_family, config.target_elements)
+        candidate_terms = {selected_family: selected_terms}
+        selection_report = {
+            "schema_version": 1,
+            "selection_method": "system_specific_weighted_fit_no_automatic_model_selection",
+            "calibration_strategy": "system_specific",
+            "target_elements": list(config.target_elements),
+            "requested_model_family": selected_family,
+            "published_model_family": selected_family,
+            "selected_family": selected_family,
+            "forced_family": True,
+            "warning": SYSTEM_SPECIFIC_WARNING,
+            "minimum_residual_degrees_of_freedom": 0,
+            "minimum_term_support": 1,
+        }
+    elif config.uses_model_selection:
         selection_config = ModelSelectionConfig(
             min_m0_compounds=max(8, 1 + config.min_degrees_of_freedom),
             min_independent_cation_support=config.min_element_compounds,
@@ -1487,6 +1552,7 @@ def run_corrections_fit(
             model_selection.report["selected_family"]
         ).lower()
         selection_report["selected_family"] = selected_family
+    if config.uses_model_selection:
         selection_run_hash = content_hash(
             {
                 "selection_policy_version": MODEL_SELECTION_POLICY_VERSION,
@@ -1636,9 +1702,9 @@ def run_corrections_fit(
             experimental_dataset="+".join(dataset_names),
             experimental_dataset_version=dataset_version,
             fit_input_hash=candidate_fit_hash,
-            min_degrees_of_freedom=config.min_degrees_of_freedom,
-            min_term_support=config.min_term_support,
-            max_condition_number=config.max_condition_number,
+            min_degrees_of_freedom=0 if system_specific else config.min_degrees_of_freedom,
+            min_term_support=1 if system_specific else config.min_term_support,
+            max_condition_number=min(config.max_condition_number, 1.0e4) if system_specific else config.max_condition_number,
             activation_input_hash=activation_input_hash,
             exclude_polyanions=config.exclude_polyanions,
         )
@@ -1650,6 +1716,7 @@ def run_corrections_fit(
                 target_elements=config.target_elements,
                 selection_metadata={
                     "requested_model_family": config.model_family,
+                    **({"calibration_strategy": "system_specific", "warning": SYSTEM_SPECIFIC_WARNING} if system_specific else {}),
                     "selection_report": MODEL_SELECTION_FILENAME,
                     "selection_run_hash": selection_run_hash,
                     "calibration_expansion_snapshot": (
@@ -1664,6 +1731,15 @@ def run_corrections_fit(
                     ),
                 },
             )
+        if system_specific:
+            candidate_report.update(calibration_strategy="system_specific", calibration_warning=SYSTEM_SPECIFIC_WARNING)
+            candidate_report["validation"]["note"] += " " + SYSTEM_SPECIFIC_WARNING
+            # Partial leave-one-out folds are not a complete validation score.
+            if candidate_report["validation"]["leave_one_out_count"] != len(rows):
+                metrics = {k: v for k, v in candidate_model.fit_metrics.items() if not k.startswith("leave_one_out_")}
+                candidate_model = replace(candidate_model, fit_metrics=metrics)
+                candidate_report["metrics"] = metrics
+            candidate_report["validation"]["complete_leave_one_out"] = candidate_report["validation"]["leave_one_out_count"] == len(rows)
         fitted_candidates[family] = (candidate_model, candidate_report)
 
     model, fit_report = fitted_candidates[selected_family]

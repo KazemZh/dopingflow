@@ -299,3 +299,40 @@ def test_spc_rejects_runtime_version_mismatch(tmp_path, monkeypatch):
     calc = spc.ReferenceSinglePoints(tmp_path, tmp_path, signature, {})
     with pytest.raises(ValueError, match="backend_package_version mismatch"):
         calc._runtime()
+
+
+def test_system_specific_batch_fits_separately_and_isolates_failures(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from dopingflow import correction_batch_auto as auto
+    from pymatgen.core import Lattice, Structure
+    def oxide(cation):
+        return Structure(Lattice.cubic(5), [cation, "O", "O"], [[0,0,0],[.25,.25,.25],[.75,.75,.75]])
+    targets = {"ceria": (oxide("Ce"), -20, None), "titania": (oxide("Ti"), -20, None)}
+    rows = {key: {} for key in targets}
+    calls = []
+    def fit_scope(raw, root, ref, signature, family, elements, states=()):
+        calls.append((family, elements))
+        if family == "m1" and elements == ("Ti",):
+            raise ValueError("rank deficient")
+        return {family: (SimpleNamespace(fit_id=family + elements[0]), {"fit_id": family + elements[0]})}
+    monkeypatch.setattr(auto, "fit_scope", fit_scope)
+    selected, info, _ = auto.prepare_automatic_models(
+        {"energy_correction_batch": {"composition_calibration_strategy": "system_specific"}},
+        tmp_path, {}, {}, ("m0", "m1"), targets, rows)
+    assert set(calls) == {("m0", ("Ce",)), ("m0", ("Ti",)), ("m1", ("Ce",)), ("m1", ("Ti",))}
+    assert selected["ceria", "m1"].fit_id == "m1Ce"
+    assert selected["titania", "m0"].fit_id == "m0Ti"
+    assert ("titania", "m1") not in selected
+    assert rows["titania"]["m1_calibration_error"] == "rank deficient"
+    assert info["m1"]["scopes"]["Ti"]["error"] == "rank deficient"
+
+
+def test_system_specific_batch_model_rejects_outside_chemistry():
+    from types import SimpleNamespace
+    from dopingflow.correction_batch import correction_application
+    from pymatgen.core import Lattice, Structure
+    model = SimpleNamespace(model_family="m0", target_elements=("Ce",),
+                            selection_metadata={"calibration_strategy": "system_specific"})
+    titania = Structure(Lattice.cubic(5), ["Ti", "O", "O"], [[0,0,0],[.25,.25,.25],[.75,.75,.75]])
+    with pytest.raises(ValueError, match="outside system-specific"):
+        correction_application(model, titania, None)

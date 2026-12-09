@@ -623,3 +623,110 @@ def test_cce_reuses_reference_host_and_oxide_without_manifest(tmp_path, monkeypa
     settings["cce_states"] += ["Sn4+", "Sb5+"]
     with pytest.raises(ValueError, match=r"(?s)Sn4\+.*Sb5\+"):
         fit(config, tmp_path)
+
+
+def test_system_specific_m0_uses_only_target_references(tmp_path):
+    config, _ = _write_fixture(tmp_path)
+    config["energy_correction"].update(model_family="m0", calibration_target_elements=["Li"], m1_elements=["Li"])
+    config["_batch_correction_cache_key"] = "1" * 64
+    config["energy_correction_batch"] = {"composition_calibration_strategy": "system_specific"}
+    output = run_corrections_fit(config, tmp_path)
+    model = load_correction_model(output)
+    assert model.model_family == "m0"
+    assert model.calibration_formulas == ("Li2O",)
+    assert model.coefficients_eV_per_term == pytest.approx((-.2,))
+    assert model.fit_metrics["degrees_of_freedom"] == 0
+    assert "leave_one_out_rmse_eV_per_atom" not in model.fit_metrics
+    assert model.selection_metadata["calibration_strategy"] == "system_specific"
+    assert "warning" in model.selection_metadata
+    config["energy_correction_batch"]["composition_calibration_strategy"] = "general"
+    config["_batch_correction_cache_key"] = "2" * 64
+    with pytest.raises(ValueError, match="at least 8"):
+        run_corrections_fit(config, tmp_path)
+
+
+def test_system_specific_ceria_two_reference_fit():
+    from dopingflow.correction_calibration import system_specific_terms
+    from dopingflow.corrections import fit_linear_correction_model
+    rows = [dict(formula=f, oxide_type="oxide", feature_vector=x,
+                 experimental_formation_eV_per_formula=d,
+                 calculated_formation_eV_per_formula=0.,
+                 experimental_uncertainty_eV_per_formula=.1)
+            for f, x, d in [("CeO2", [2, 1], -.5), ("Ce2O3", [3, 2], -.9)]]
+    terms = system_specific_terms(rows, "m1", ("Ce",))
+    assert terms == ("oxide", "oxide_cation:Ce")
+    model, report = fit_linear_correction_model(rows, correction_terms=terms,
+        backend_signature={}, experimental_dataset="synthetic", experimental_dataset_version="1",
+        fit_input_hash="ceria", min_degrees_of_freedom=0, min_term_support=1)
+    assert model.coefficients_eV_per_term == pytest.approx((-.1, -.3))
+    assert model.fit_metrics["degrees_of_freedom"] == 0
+    assert report["validation"]["leave_one_out_count"] == 0
+    assert "leave_one_out_rmse_eV_per_atom" not in model.fit_metrics
+    with pytest.raises(ValueError, match="Duplicate"):
+        system_specific_terms([rows[0], rows[0]], "m1", ("Ce",))
+    with pytest.raises(ValueError, match="Missing system-specific"):
+        system_specific_terms(rows, "m1", ("Ce", "Ti"))
+    with pytest.raises(ValueError, match="at least 2"):
+        fit_linear_correction_model(rows[:1], correction_terms=terms,
+            backend_signature={}, experimental_dataset="synthetic", experimental_dataset_version="1",
+            fit_input_hash="ceria", min_degrees_of_freedom=0, min_term_support=1)
+
+
+def test_system_specific_ceria_m1_full_calibration_artifacts(tmp_path):
+    # Use synthetic phase-labelled structures/energies to exercise the real
+    # calibration engine without external databases or a calculator.
+    config, manifest = _write_fixture(tmp_path)
+    directory = manifest.parent
+    ce2o3 = directory / "Ce2O3.POSCAR"
+    ceo2 = directory / "CeO2.POSCAR"
+    ce = directory / "Ce.POSCAR"
+    Structure(Lattice.cubic(10), ["Ce", "Ce", "O", "O", "O"],
+              [[0,0,0],[.5,.5,.5],[.25,.25,.25],[.75,.75,.75],[.25,.75,.25]]).to(fmt="poscar", filename=str(ce2o3))
+    _structure(["Ce", "O", "O"]).to(fmt="poscar", filename=str(ceo2))
+    _structure(["Ce", "Ce"]).to(fmt="poscar", filename=str(ce))
+    config["references"].update(host="Ce2O3", metal_ref=["Ce", "O"])
+    config["energy_correction"].update(model_family="m1", calibration_target_elements=["Ce"], m1_elements=["Ce"])
+    config["_batch_correction_cache_key"] = "3" * 64
+    config["energy_correction_batch"] = {"composition_calibration_strategy": "system_specific"}
+    with manifest.open(newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        fields = reader.fieldnames
+    for row, formula, path, energy in zip(rows, ["Ce2O3", "CeO2"], [ce2o3, ceo2], [-3., -2.]):
+        row.update(formula=formula, structure_path=path.name, energy_total_eV=energy)
+    with manifest.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    experimental = directory / "experimental.csv"
+    with experimental.open(newline="") as handle:
+        reader = csv.DictReader(handle)
+        rows = list(reader)
+        fields = reader.fieldnames
+    for row, formula, value in zip(rows, ["Ce2O3", "CeO2"], [-3.9/5., -2.5/3.]):
+        row.update(formula=formula, formation_enthalpy=value)
+    with experimental.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+    ref_path = directory.parent / "reference_energies.json"
+    data = json.loads(ref_path.read_text())
+    ce_entry = data["references"].pop("Li")
+    data["references"].pop("Mg")
+    ce_entry.update(relaxed_poscar=str(ce), relaxed_sha256=_file_sha256(ce))
+    data["references"]["Ce"] = ce_entry
+    data["host"].update(relaxed_unit_poscar=str(ce2o3), relaxed_supercell_poscar=str(ce2o3),
+                        relaxed_unit_sha256=_file_sha256(ce2o3), relaxed_supercell_sha256=_file_sha256(ce2o3))
+    ref_path.write_text(json.dumps(data))
+    output = run_corrections_fit(config, tmp_path)
+    model = load_correction_model(output)
+    assert model.model_family == "m1"
+    assert set(model.calibration_formulas) == {"CeO2", "Ce2O3"}
+    assert model.coefficients_eV_per_term == pytest.approx((-.1, -.3))
+    assert model.fit_metrics["degrees_of_freedom"] == 0
+    assert "leave_one_out_rmse_eV_per_atom" not in model.fit_metrics
+    report = json.loads((output.parent / "correction_model_selection.json").read_text())
+    assert report["calibration_strategy"] == "system_specific"
+    assert report["candidate_models"]["m1"]["fit_id"] == model.fit_id
+    assert content_hash(report) == model.selection_metadata["selection_report_hash"]
+    assert run_corrections_fit(config, tmp_path) == output

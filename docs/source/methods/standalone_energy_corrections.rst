@@ -149,8 +149,35 @@ temperature and source. Experimental phases must match the reference crystal;
 generic phase names do not prove phase identity.
 
 The default mode reuses phase-matched Reference Build energies for ordinary
-binary oxides. M0/M1 retain the eight-formula minimum and additional validated
-cation coverage for M1. CCE identifies formal site oxidation states from
+binary oxides. The default ``composition_calibration_strategy = "general"``
+retains the eight-formula minimum and additional validated cation coverage for
+M1. For a narrow chemistry such as CeO2-x, explicitly select **System-specific
+(limited references)** in the Energy Correction GUI or set::
+
+    [energy_correction_batch]
+    auto_calibrate = true
+    methods = ["m0", "m1", "cce"]
+    composition_calibration_strategy = "system_specific"
+    composition_calibration_selection = "references"
+    cce_calibration_selection = "references"
+
+This is an opt-in standalone batch policy. M0 and M1 are fitted separately
+for each exact target cation set, using only phase-matched ordinary oxide
+references within that chemistry. Directory and manifest selections are also
+supported; automatic phase-resolved expansion remains a general-mode option.
+M0 uses one coefficient per oxygen; M1 adds one coefficient per target cation
+element. One independent formula per unknown is the mathematical minimum,
+subject to full weighted-design rank, conditioning and coverage of all target
+cations. For CeO2 and Ce2O3, M0 has one residual degree of freedom and M1 has
+zero. M1 can reproduce both references but cannot be independently validated
+by leaving either one out. No automatic M0/M1 superiority claim is made.
+Incomplete leave-one-out scores are omitted, and the fit warning and strategy
+are recorded in model provenance, fit reports, CSV/JSON and the GUI. Parameter
+covariance reflects the experimental input uncertainty, not predictive model
+error. System-specific M0/M1 models cannot be applied to a different cation
+set. Unrelated references are not used; a failed M1 does not block M0 or CCE.
+Phase, stability, uncertainty and backend-provenance checks remain in force.
+CCE is unchanged by this option. CCE identifies formal site oxidation states from
 explicit site labels or the existing charge-balance/bond-valence logic,
 then groups targets by their cation chemistry and fits all required states.
 If a combined CCE fit fails, individually supported state sets are tried.
@@ -170,7 +197,7 @@ files override automatic calibration for the corresponding family.
 
 Missing calibration coverage or unresolved site labels is reported in the
 CSV/JSON and GUI instead of generating an unsupported correction. M1 results
-are unavailable for targets whose cations lack validated fitted terms.
+are unavailable for targets whose cations lack the required fitted terms.
 
 
 Optional missing-energy single points

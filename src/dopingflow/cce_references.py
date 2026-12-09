@@ -52,7 +52,7 @@ def require_coverage(config, experimental, accepted, rejected):
                          "phase-matched binary references for " + ", ".join(config.correction_terms))
 
 
-def select_references(data, experimental, config, signature, output_dir):
+def select_references(data, experimental, config, signature, output_dir, *, scope_elements=None):
     from dopingflow.correction_calibration import _automatic_manifest_record, _generic_phase
     from dopingflow.corrections import content_hash
 
@@ -71,6 +71,11 @@ def select_references(data, experimental, config, signature, output_dir):
         if not name or energy_key not in entry:
             continue
         formula = Composition(name).reduced_formula
+        if scope_elements is not None:
+            cations = set(Composition(formula).get_el_amt_dict()) - {"O"}
+            if not cations or not cations <= set(scope_elements):
+                rejected.append(dict(formula=formula, reason="outside_system_specific_scope"))
+                continue
         if formula in seen:
             continue
         if elements is not None and not elements.intersection(Composition(formula).get_el_amt_dict()):
