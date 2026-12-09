@@ -748,7 +748,7 @@ def test_cli_atomization_override_from_empty_config(tmp_path):
 
 
 
-def test_benchmark_plot_grouping_energy_first_and_no_duplicates():
+def test_benchmark_plot_grouping_coverage_first_and_no_duplicates():
     from dopingflow.benchmark_plots import grouped_figures
     keys = ["coverage", "force_rmse", "stress_rmse", "median_seconds", "peak_ram_mib",
             "atomization_energy_mae", "relative_energy_mae", "raw_energy_mae",
@@ -761,9 +761,10 @@ def test_benchmark_plot_grouping_energy_first_and_no_duplicates():
     figures = dict.fromkeys(keys, object())
     groups = list(grouped_figures(figures))
     assert [name for name, _ in groups] == [
-        "Energy accuracy", "Force accuracy", "Stress accuracy",
-        "Computational performance", "Memory consumption", "Calculation coverage", "Other results"]
-    energy = [k for k, _ in groups[0][1]]
+        "Calculation coverage", "Energy accuracy", "Force accuracy", "Stress accuracy",
+        "Computational performance", "Memory consumption", "Other results"]
+    assert [k for k, _ in groups[0][1]] == ["coverage"]
+    energy = [k for k, _ in groups[1][1]]
     assert "atomization_energy_mae" in energy and "atomization_energy_parity" in energy
     assert "adsorption_energy_mae" in energy and "energy_heatmap" in energy
     assert energy.index("atomization_energy_mae")+1 == energy.index("atomization_energy_parity")
@@ -772,5 +773,6 @@ def test_benchmark_plot_grouping_energy_first_and_no_duplicates():
     assert set(flattened) == set(keys)-{"raw_energy_mae", "raw_energy_parity"}
     visible = list(grouped_figures(figures, show_raw=True))
     assert set(k for _, items in visible for k, _ in items) == set(keys)
-    assert "raw_energy_mae" in [k for k, _ in visible[0][1]]
+    assert "raw_energy_mae" in [k for k, _ in visible[1][1]]
+    assert next(iter(grouped_figures({"atomization_energy_mae": object()})))[0] == "Energy accuracy"
     assert not list(grouped_figures({}))

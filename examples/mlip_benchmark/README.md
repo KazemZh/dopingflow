@@ -142,7 +142,7 @@ override even if the TOML contains an empty selection, use:
 
 The CLI override uses automatic reference generation and does not edit the source TOML.
 
-The GUI displays available energy accuracy plots first (each MAE followed by
-its parity plot), then force and stress accuracy, computational performance,
-memory and calculation coverage. Raw energy diagnostics remain optional.
+The GUI displays calculation coverage first, followed by available energy
+accuracy plots (each MAE followed by its parity plot), then force and stress
+accuracy, computational performance, and memory. Raw energy diagnostics remain optional.
 Summary tables, recommendations and worker logs are below the plots.
