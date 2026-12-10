@@ -152,9 +152,16 @@ if auto and any(m in ("m0", "m1") for m in methods):
                    "Full rank and conditioning are required; independent validation may be unavailable. "
                    "An exact fit does not demonstrate predictive accuracy. CCE is unchanged.")
 ids = [str(row["structure_id"]) for row in entries if row.get("structure_id") and not row.get("import_error")]
-parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
-                batch.get("parent_id", ""), "batch_parent",
-                format_func=lambda v: v or "None — formation enthalpies only")
+batch["auto_match_parents"] = st.checkbox("Automatically match separate parents by structure family and size",
+                                         value=bool(batch.get("auto_match_parents",True)))
+parent = ""
+if batch["auto_match_parents"]:
+    st.caption("Recognized names such as CeO2_bulk_10_10_10 / CeO1.5_bulk_10_10_10 or a manifest series_id "
+               "define separate series. Unrecognized names require manual parent assignment.")
+else:
+    parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
+                    batch.get("parent_id", ""), "batch_parent",
+                    format_func=lambda v: v or "None — formation enthalpies only")
 st.subheader("Oxygen nonstoichiometry vs partial pressure")
 isotherm = dict(batch.get("isotherm", {}))
 isotherm["enabled"] = st.checkbox("Generate oxygen partial-pressure isotherm with results",
@@ -170,20 +177,49 @@ if isotherm["enabled"]:
     with c3:
         isotherm["log10_p_max"] = st.number_input("Maximum log₁₀(pO₂/p°)", min_value=-100., max_value=100.,
                                                   value=float(isotherm.get("log10_p_max", 1.)))
-    isotherm["population_mode"] = choose("Population model", ["boltzmann", "ground_state"],
-        isotherm.get("population_mode", "boltzmann"), "isotherm_population",
-        format_func=lambda v: {"boltzmann": "Boltzmann average of lowest energy per oxygen count",
-                               "ground_state": "Minimum grand energy (step curve)"}[v])
+    isotherm["population_mode"] = choose("Solid free-energy model", ["end_member", "boltzmann", "ground_state"],
+        isotherm.get("population_mode", "end_member"), "isotherm_population",
+        format_func=lambda v: {"end_member": "Continuous linear end-member model (two oxygen counts)",
+                               "boltzmann": "Explicit sampled structures — Boltzmann populations",
+                               "ground_state": "Explicit sampled structures — minimum free energy"}[v])
+    isotherm["entropy_model"] = choose("Configurational entropy",["none","oxygen","oxygen_cation"],
+        isotherm.get("entropy_model","oxygen"),"isotherm_entropy",
+        format_func=lambda v: {"none":"None (static)", "oxygen":"Ideal oxygen-site mixing",
+                               "oxygen_cation":"Ideal oxygen-site + cation-valence mixing"}[v])
+    if isotherm["entropy_model"]=="oxygen_cation":
+        isotherm["redox_cation"]=st.text_input("Redox cation (e.g. Ce)",isotherm.get("redox_cation","Ce"))
+        isotherm["cation_charge_change"]=int(st.number_input("Valence decrease per reduced cation (Ce4+ → Ce3+: 1)",
+                       min_value=1,max_value=6,value=int(isotherm.get("cation_charge_change",1)),step=1))
+        st.caption("Assume initially high-valence redox sites, 2 electrons per removed oxygen and random independent mixing.")
+    if isotherm["population_mode"]=="end_member":
+        st.warning("Assumes linear enthalpy and a common solid-solution lattice between two endpoints. "
+                   "Intermediate structures and vacancy interactions are not calculated.")
+    else:
+        st.caption("Sampled structures only; ideal multiplicities approximate all arrangements by the minimum energy.")
+    isotherm["all_series"]=st.checkbox("Generate separate isotherm files for all recognized series on RUN",
+                                       value=bool(isotherm.get("all_series",False)))
     isotherm["include_o2"] = st.checkbox("Include chemistry-specific O₂-reference correction",
                                         value=bool(isotherm.get("include_o2", True)))
     isotherm["experiment_csv"] = st.text_input("Experimental isotherm CSV (optional)", isotherm.get("experiment_csv", ""))
     st.download_button("Experimental isotherm CSV template", "temperature_K,log10_pO2_over_p0,x\n",
                        "experimental_isotherm.csv", "text/csv")
-    st.caption("x = oxygen atoms per cation. Pressure standard is 1 bar. Select the pristine parent above "
-               "for vacancy counts; otherwise the oxygen-rich sampled structure is used. "
+    if isotherm["experiment_csv"]:
+        try:
+            from dopingflow.corrected_vacancy_isotherm import experiment_temperatures
+            temps=experiment_temperatures((root/Path(isotherm["experiment_csv"]).expanduser()).resolve())
+            if temps:
+                selected_temp=choose("Experimental temperature (optional: use exactly for calculation)",
+                    ["",*temps], "", "isotherm_exp_temp",format_func=lambda v: f"{v:g} K" if v!="" else "Use entered calculation temperature")
+                if selected_temp!="":
+                    isotherm["temperature_K"]=float(selected_temp)
+        except Exception as exc:
+            st.warning(str(exc))
+    isotherm["experiment_temperature_tolerance_K"]=float(st.number_input("Experimental temperature matching tolerance (K)",
+        min_value=0.,max_value=100.,value=float(isotherm.get("experiment_temperature_tolerance_K",0.5)),step=0.1))
+    st.caption("x = oxygen atoms per cation. Standard pressure is 1 bar. The oxygen-rich reference defines vacancy count. "
                "The fixed physical oxygen shift is replaced by the temperature/pressure sweep.")
-    st.warning("Sampled finite-cell approximation; no configurational multiplicities or solid thermal free energies.")
 isotherm["parent_id"] = parent
+# Preserve a saved selection for CLI/first RUN, but let results controls override it.
 batch["isotherm"] = isotherm
 with st.expander("Advanced settings"):
     if calculate_missing:
@@ -254,16 +290,51 @@ if csv_path.is_file():
                         st.warning(f"{family.upper()} {scope}: {detail['warning']}")
     if isotherm["enabled"] and report.is_file():
         st.subheader("Corrected oxygen vacancies vs oxygen partial pressure")
-        from dopingflow.corrected_vacancy_isotherm import STEM, generate_corrected_isotherm
-        if st.button("Update isotherm from saved energies (no target recalculation)"):
-            saved_report = json.loads(report.read_text())
+        from dopingflow.corrected_vacancy_isotherm import STEM, generate_corrected_isotherm, named_series, generate_all_corrected_isotherms
+        saved_report = json.loads(report.read_text())
+        groups=named_series(saved_report["rows"])
+        options=dict(isotherm)
+        if groups:
+            selection=choose("Structure family and size for this plot",["",*groups],
+                isotherm.get("series_id",""),"isotherm_series",
+                format_func=lambda v:v or "Select a compatible series (required for multiple groups)")
+            options["series_id"]=selection
+            if selection:
+                options["parent_id"]=""
+                st.caption("Included structures: "+", ".join(r["structure_id"] for r in groups[selection]))
+            elif len(groups)>1:
+                st.info("Choose the bulk, surface or nanoparticle series before updating this plot.")
+        else:
+            valid_ids=[r["structure_id"] for r in saved_report["rows"] if r.get("status")=="ok"]
+            options["parent_id"]=choose("Oxygen-rich reference for saved energies",["",*valid_ids],
+                parent,"saved_isotherm_parent",format_func=lambda v:v or "Infer only if unambiguous")
+        if st.button("Update isotherm from saved energies (no target recalculation)",disabled=len(groups)>1 and not options.get("series_id")):
             calibration_inputs = saved_report.get("isotherm_calibration_inputs",
                                                   {"experimental_source": source, "experimental_data": experimental_data})
             if "isotherm_calibration_inputs" not in saved_report and isotherm["include_o2"]:
                 st.info("Legacy result: the separate O₂-reference curve uses the currently selected experimental source.")
             with st.spinner("Generating pressure isotherm"):
-                generate_corrected_isotherm(report, root, isotherm, calibration_inputs)
+                generate_corrected_isotherm(report, root, options, calibration_inputs)
+        if groups and st.button("Generate separate isotherms for all recognized series"):
+            with st.spinner("Generating separate geometry/size results"):
+                index=generate_all_corrected_isotherms(report,root,options,saved_report.get("isotherm_calibration_inputs",
+                        {"experimental_source":source,"experimental_data":experimental_data}))
+            st.dataframe(pd.DataFrame(index),use_container_width=True)
+        index_path=report.parent/"isotherm_series"/"index.json"
+        if index_path.is_file():
+            st.download_button("Download all-series index",index_path.read_bytes(),index_path.name,key="iso_index")
         iso_json = report.parent / (STEM + ".json")
+        # Prefer the freshly generated single result for this selection; otherwise
+        # display the corresponding separate result from a previous all-series run.
+        if options.get("series_id") and index_path.is_file():
+            index_items=json.loads(index_path.read_text())
+            matching=next((i for i in index_items if i.get("series_id")==options["series_id"] and i.get("directory")),None)
+            if matching:
+                candidate=index_path.parent/matching["directory"]/(STEM+".json")
+                if candidate.is_file():
+                    single=json.loads(iso_json.read_text()) if iso_json.is_file() else {}
+                    if single.get("series_id")!=options["series_id"] or candidate.stat().st_mtime>iso_json.stat().st_mtime:
+                        iso_json=candidate
         if iso_json.is_file():
             iso = json.loads(iso_json.read_text())
             if iso.get("source_sha256") != hashlib.sha256(report.read_bytes()).hexdigest():
@@ -272,7 +343,37 @@ if csv_path.is_file():
                 st.warning(iso.get("error", "Isotherm unavailable"))
             else:
                 st.caption(f"Saved result: {iso['temperature_K']:g} K, {iso['population_mode']}; "
-                           f"reference: {iso['parent_id']}. " + iso["approximation"])
+                           f"series: {iso.get('series_id') or iso['parent_id']}; entropy: {iso.get('entropy_model','none')}. " + iso["approximation"])
+                if iso.get("settings")!=options:
+                    st.info("Displayed curve is a saved result. Update to apply the current settings.")
+                for warning in iso.get("warnings",[]):
+                    st.warning(warning)
+                if iso.get("sampled_oxygen_counts"):
+                    st.caption(f"Explicit calculated oxygen counts: {iso['sampled_oxygen_counts']}")
+                summary=[{"method":m.upper(),"removal enthalpy (eV/O)":d.get("oxygen_removal_eV_per_O_at_reference"),
+                          "pressure MAE (log10)":d.get("experiment_pressure_mae_log10"),
+                          "experimental points":d.get("experiment_pressure_points")} for m,d in iso["methods"].items()
+                         if d.get("status")=="ok" and "oxygen_removal_eV_per_O_at_reference" in d]
+                if summary:
+                    st.dataframe(pd.DataFrame(summary),use_container_width=True)
+                diagnostics=[dict(method=m.upper(),**point) for m,d in iso["methods"].items() for point in d.get("free_energy_diagnostics",[])]
+                if diagnostics:
+                    with st.expander("Sampled enthalpy/free-energy curvature diagnostics"):
+                        diag=pd.DataFrame(diagnostics)
+                        st.dataframe(diag,use_container_width=True)
+                        st.line_chart(diag.pivot(index="x",columns="method",values="enthalpy_above_endpoint_line_eV_per_cation"))
+                        st.line_chart(diag.pivot(index="x",columns="method",values="free_energy_above_endpoint_line_eV_per_cation"))
+                        st.caption("Zero endpoint excess does not validate intermediate enthalpies; only calculated compositions are shown.")
+                continuous=[dict(method=m.upper(),**point) for m,d in iso["methods"].items()
+                            for point in d.get("assumed_continuous_free_energy",[])]
+                if continuous:
+                    with st.expander("Assumed continuous free energy and oxygen chemical potential"):
+                        therm=pd.DataFrame(continuous)
+                        st.line_chart(therm.pivot(index="x",columns="method",values="relative_removal_free_energy_eV_per_cation"))
+                        st.line_chart(therm.pivot(index="x",columns="method",values="mu_O_solid_eV"))
+                        st.caption("Interpolated enthalpy plus ideal entropy, not explicit intermediate structures. Divergent endpoint derivatives are omitted.")
+                        st.download_button("Download assumed free-energy data",therm.to_csv(index=False),
+                                           "assumed_continuous_free_energy.csv","text/csv",key="iso_free_energy")
                 if iso.get("parent_inferred"):
                     st.warning("The oxygen-rich sampled structure is the vacancy-count reference, not a verified pristine phase.")
                 if iso.get("excluded_ids"):
@@ -303,7 +404,7 @@ if csv_path.is_file():
                                     y=[convert(r["x"]) for r in iso["experiment"]],
                                     mode="lines+markers", name="Experiment", line=dict(color="black"))
                 fig.update_layout(xaxis_title="log₁₀(pO₂/p°), p° = 1 bar", yaxis_title=display,
-                                  title=f"Oxygen nonstoichiometry | {iso['temperature_K']:g} K")
+                                  title=f"Oxygen nonstoichiometry | {iso['temperature_K']:g} K | {iso.get('series_id') or iso['parent_id']}")
                 st.plotly_chart(fig, use_container_width=True)
                 for suffix in ("csv", "json", "png"):
                     path = iso_json.with_suffix("."+suffix)

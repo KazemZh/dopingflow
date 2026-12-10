@@ -284,3 +284,69 @@ corrected_energies.json without relaxation, target SPC or M0/M1/CCE refitting.
 The JSON records the source fingerprint, selected candidates, calibration
 diagnostics and approximations; experimental data remain on their own grid
 and are exported separately as corrected_x_vs_pO2_experiment.csv.
+
+
+Continuous end-member and explicit sampled models
+-------------------------------------------------
+
+For a directory containing multiple sizes/morphologies, enable
+`auto_match_parents = true` in the batch section. A manifest can include
+`series_id` and explicit `parent_id` columns. Recognized single-cation
+names such as CeO2_bulk_10_10_10 and CeO1.5_bulk_10_10_10 are grouped by
+the matching suffix AND actual fixed cation inventory. Name-based matches
+are suggestions: verify that the structures share the intended lattice and
+morphology. Explicit manifest parents are retained. The isotherm series
+selector can ignore stale global parent assignments from old reports.
+If several groups exist, select one explicitly; no arbitrary nanoparticle
+is chosen. Generate all series to separate folders with an index, not
+a partition function across different systems.
+
+For two end members of one common oxygen lattice, the optional continuous
+model uses a linear enthalpy slope A=(E_reduced-E_rich)/(N_rich-N_reduced)
+and minimizes G(v)+v*mu_O, with G(v)=A*v-kBT*S(v)/kB. Ideal oxygen mixing
+uses N_rich sites and vacancy fraction v/N_rich. Optional cation-valence
+mixing uses N_redox sites, fraction 2v/(z*N_redox), and positive integer
+valence decrease z. It assumes all selected sites initially have the
+higher valence; this is a physical assumption, not an oxidation-state
+prediction. Example for ceria::
+
+    [energy_correction_batch.isotherm]
+    enabled = true
+    population_mode = "end_member"
+    entropy_model = "oxygen_cation"
+    redox_cation = "Ce"
+    cation_charge_change = 1
+    temperature_K = 1500.15
+    series_id = "Ce: bulk_10_10_10 | Ce=1000"
+    parent_id = ""
+    experiment_csv = "experimental.csv"
+    experiment_temperature_tolerance_K = 0.5
+
+The model clips the equilibrium to the endpoint composition interval and
+rejects insufficient redox capacity. It does not infer actual intermediate
+energies or distinguish a different crystalline phase from the common-lattice
+approximation. With more than two sampled oxygen counts, use the existing
+boltzmann or ground_state option. Ideal entropy in these discrete models
+uses independent-site binomial multiplicities of the sampled minimum, not
+exact orbit degeneracies. Exact configurational sampling, interactions,
+solid phonons and electronic free energies are not provided here.
+No correction coefficient or model is fitted to the pressure experiment.
+
+The JSON includes the geometry/size label, sampled oxygen-count count,
+endpoint removal enthalpy, sampled free-energy hull vertices, static/free
+energy excess relative to the endpoint line, and the pressure MAE at
+interior experimental compositions for the continuous entropy model.
+The experimental temperature may be chosen exactly or matched to the
+nearest within a configurable tolerance (default 0.5 K, actual temperature
+recorded). The MAE excludes endpoint/clipped compositions and is a
+comparison, not calibration. Bulk experiments are not necessarily suitable
+for comparison to surfaces or nanoparticles. The existing gas convention,
+raw/O2/solid correction separation and provenance checks are unchanged.
+
+Use **Update isotherm from saved energies** to analyze old results without
+rerunning target calculations. **Generate separate isotherms for all
+recognized series** writes each to its own subfolder in isotherm_series.
+
+The assumed continuous free-energy curve and solid oxygen chemical potential
+are recorded separately from sampled-energy diagnostics and can be exported
+from the GUI. Endpoint divergences are stored as null, not finite estimates.

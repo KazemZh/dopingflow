@@ -403,7 +403,9 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
                 raise ValueError("Input file changed while being read")
             counts = structure.composition.get_el_amt_dict()
             n_atoms = len(structure)
-            parent = (row.get("parent_id") or cfg.get("parent_id") or "").strip()
+            parent = (row.get("parent_id") or ("" if cfg.get("auto_match_parents",False) else cfg.get("parent_id")) or "").strip()
+            result["series_id"] = str(row.get("series_id") or "").strip()
+            result["parent_assignment_source"] = "manifest" if row.get("parent_id") else "global" if parent else "none"
             states = row.get("oxidation_states_path") or ""
             states_path = _path(source_dir, states) if states else None
             n_cations = sum(v for k, v in counts.items() if k != "O")
@@ -424,6 +426,11 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
             targets[sid] = (structure, energy, states_path)
         except Exception as exc:
             result.update(status="error", error=str(exc))
+    if cfg.get("auto_match_parents",False):
+        from dopingflow.corrected_vacancy_isotherm import matching_parent_ids
+        for sid,pid in matching_parent_ids(list(rows.values())).items():
+            if rows[sid]["parent_assignment_source"]!="manifest":
+                rows[sid].update(parent_id=pid,parent_assignment_source="named_series")
     automatic_models, decorated = {}, {}
     if automatic:
         from dopingflow.correction_batch_auto import prepare_automatic_models
@@ -543,8 +550,12 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
     if settings.get("enabled", False):
         from dopingflow.corrected_vacancy_isotherm import generate_corrected_isotherm
         options = dict(settings)
-        options.setdefault("parent_id", cfg.get("parent_id", ""))
-        generate_corrected_isotherm(report_path, root, options, _json(report_path)["isotherm_calibration_inputs"])
+        options.setdefault("parent_id", "" if cfg.get("auto_match_parents",False) else cfg.get("parent_id", ""))
+        if options.get("all_series",False):
+            from dopingflow.corrected_vacancy_isotherm import generate_all_corrected_isotherms
+            generate_all_corrected_isotherms(report_path,root,options,_json(report_path)["isotherm_calibration_inputs"])
+        else:
+            generate_corrected_isotherm(report_path, root, options, _json(report_path)["isotherm_calibration_inputs"])
     return csv_path
 
 

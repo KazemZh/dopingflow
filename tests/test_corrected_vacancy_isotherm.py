@@ -108,3 +108,88 @@ def test_inferred_parent_respects_saved_assignment():
     d["parent_id"] = "missing"
     with pytest.raises(ValueError, match="no valid energy"):
         select_series([p,d])
+
+
+def test_ceria_student_named_series_and_ideal_model():
+    from dopingflow.corrected_vacancy_isotherm import named_series, matching_parent_ids
+    rows=[row("CeO2_bulk_10_10_10",2000,-53992.61719,cations=1000),
+          row("CeO1.5_bulk_10_10_10",1500,-48915.00781,cations=1000),
+          row("CeO2_nano_Ce80O160",160,-4243.495605,cations=80),
+          row("CeO1.5_nano_Ce80O160",120,-3873.147949,cations=80)]
+    for r in rows: r["parent_id"]="CeO2_nano_Ce80O160"
+    # Same cation count but different morphology must not be merged.
+    rows += [row("CeO2_(100)_a",2000,-53900,cations=1000),
+             row("CeO1.5_(100)_a",1500,-48800,cations=1000)]
+    groups=named_series(rows)
+    assert len(groups)==3
+    with pytest.raises(ValueError,match="Multiple geometry"):
+        select_series(rows)
+    key="Ce: bulk_10_10_10 | Ce=1000"
+    c,series,p,n=select_series(rows,series_id=key)
+    assert len(series)==2 and p=="CeO2_bulk_10_10_10"
+    assert matching_parent_ids(rows)["CeO1.5_bulk_10_10_10"]==p
+    minima=minima_for_method(series,"raw")
+    # Actual M0 corrected energies from the student's JSON.
+    minima={1500:(-48807.85316355971,"reduced"),2000:(-53849.74432807961,"rich")}
+    values=evaluate_isotherm(minima,1500.15,[-14.45,-11.18,-9.14],-5.885362228184253,
+                             2000,1000,True,"end_member","oxygen_cation",1000,1)
+    assert [v["x"] for v in values]==pytest.approx([1.75,1.9,1.95],abs=.002)
+    with pytest.raises(ValueError,match="redox capacity"):
+        evaluate_isotherm(minima,1500,[0],-5,2000,1000,True,"end_member","oxygen_cation",500,1)
+
+
+def test_end_member_size_invariance_and_sampled_entropy():
+    a={6:(-80.,"d"),8:(-100.,"p")}
+    b={60:(-800.,"d"),80:(-1000.,"p")}
+    args=(1500,[-10,-5,0],-5)
+    x=evaluate_isotherm(a,*args,8,4,True,"end_member","oxygen_cation",4,1)
+    y=evaluate_isotherm(b,*args,80,40,True,"end_member","oxygen_cation",40,1)
+    assert [v["x"] for v in x]==pytest.approx([v["x"] for v in y])
+    with pytest.raises(ValueError,match="exactly two"):
+        evaluate_isotherm({**a,7:(-89.,"mid")},*args,8,4,True,"end_member","oxygen")
+    from dopingflow.isotherm_solid_models import sampled_log_multiplicity
+    assert sampled_log_multiplicity(1,8,"oxygen_cation",4,1)==pytest.approx(math.log(8*6))
+
+
+def test_temperature_near_match_and_separate_series(tmp_path):
+    from dopingflow.corrected_vacancy_isotherm import generate_all_corrected_isotherms
+    p=tmp_path/"corrected_energies.json"
+    exp=tmp_path/"experiment.csv"
+    exp.write_text("temperature_K,log10_pO2_over_p0,x\n1500.15,-10,1.8\n1200,-9,1.9\n")
+    rows=[row("CeO2_bulk_a",8,-100),row("CeO1.5_bulk_a",6,-80),
+          row("CeO2_nano_a",8,-99),row("CeO1.5_nano_a",6,-81)]
+    p.write_text(json.dumps({"rows":rows,"models":{"m0":{}},
+                             "elemental_energies_eV_per_atom":{"O":-5.}}))
+    settings={"include_o2":False,"pressure_points":5,"experiment_csv":exp.name,
+              "population_mode":"end_member","entropy_model":"oxygen_cation","redox_cation":"Ce"}
+    index=generate_all_corrected_isotherms(p,tmp_path,settings)
+    assert len(index)==2
+    for item in index:
+        result=json.loads((tmp_path/"isotherm_series"/item["directory"]/"corrected_x_vs_pO2.json").read_text())
+        assert result["status"]=="ok",result.get("error")
+        assert result["experiment_temperature_K"]==1500.15
+        assert result["methods"]["raw"]["experiment_pressure_points"]==1
+        assert len(result["series_ids"])==2
+
+
+def test_continuous_diagnostics_and_real_bulk_reference(tmp_path):
+    p=tmp_path/"corrected_energies.json"
+    exp=tmp_path/"experimental.csv"
+    exp.write_text("temperature_K,log10_pO2_over_p0,x\n1500.15,-14.37,1.75\n1500.15,-10.33,1.9\n1500.15,0,2\n")
+    rows=[row("CeO2_bulk_10_10_10",2000,-53992.61719,cations=1000),
+          row("CeO1.5_bulk_10_10_10",1500,-48915.00781,cations=1000)]
+    rows[0]["m0_energy_eV"]=-53849.74432807961
+    rows[1]["m0_energy_eV"]=-48807.85316355971
+    p.write_text(json.dumps({"rows":rows,"models":{"m0":{}},
+                             "elemental_energies_eV_per_atom":{"O":-5.885362228184253}}))
+    result=generate_corrected_isotherm(p,tmp_path,{"include_o2":False,"pressure_points":3,
+        "temperature_K":1500.15,"population_mode":"end_member","entropy_model":"oxygen_cation",
+        "redox_cation":"Ce","experiment_csv":exp.name})
+    assert result["status"]=="ok",result.get("error")
+    m0=result["methods"]["m0"]
+    assert m0["oxygen_removal_eV_per_O_at_reference"]==pytest.approx(4.1984201,abs=1e-6)
+    assert m0["experiment_pressure_points"]==2
+    assert len(m0["assumed_continuous_free_energy"])==101
+    assert m0["assumed_continuous_free_energy"][0]["mu_O_solid_eV"] is None
+    assert m0["assumed_continuous_free_energy"][-1]["mu_O_solid_eV"] is None
+    assert len(m0["free_energy_diagnostics"])==2
