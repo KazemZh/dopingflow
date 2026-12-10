@@ -155,6 +155,36 @@ ids = [str(row["structure_id"]) for row in entries if row.get("structure_id") an
 parent = choose("Pristine parent (optional, for vacancy formation energies)", ["", *ids],
                 batch.get("parent_id", ""), "batch_parent",
                 format_func=lambda v: v or "None — formation enthalpies only")
+st.subheader("Oxygen nonstoichiometry vs partial pressure")
+isotherm = dict(batch.get("isotherm", {}))
+isotherm["enabled"] = st.checkbox("Generate oxygen partial-pressure isotherm with results",
+                                  value=bool(isotherm.get("enabled", True)))
+if isotherm["enabled"]:
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        isotherm["temperature_K"] = st.number_input("Isotherm temperature (K)", min_value=100., max_value=6000.,
+                                                    value=float(isotherm.get("temperature_K", 1500.)), step=100.)
+    with c2:
+        isotherm["log10_p_min"] = st.number_input("Minimum log₁₀(pO₂/p°)", min_value=-100., max_value=100.,
+                                                  value=float(isotherm.get("log10_p_min", -20.)))
+    with c3:
+        isotherm["log10_p_max"] = st.number_input("Maximum log₁₀(pO₂/p°)", min_value=-100., max_value=100.,
+                                                  value=float(isotherm.get("log10_p_max", 1.)))
+    isotherm["population_mode"] = choose("Population model", ["boltzmann", "ground_state"],
+        isotherm.get("population_mode", "boltzmann"), "isotherm_population",
+        format_func=lambda v: {"boltzmann": "Boltzmann average of lowest energy per oxygen count",
+                               "ground_state": "Minimum grand energy (step curve)"}[v])
+    isotherm["include_o2"] = st.checkbox("Include chemistry-specific O₂-reference correction",
+                                        value=bool(isotherm.get("include_o2", True)))
+    isotherm["experiment_csv"] = st.text_input("Experimental isotherm CSV (optional)", isotherm.get("experiment_csv", ""))
+    st.download_button("Experimental isotherm CSV template", "temperature_K,log10_pO2_over_p0,x\n",
+                       "experimental_isotherm.csv", "text/csv")
+    st.caption("x = oxygen atoms per cation. Pressure standard is 1 bar. Select the pristine parent above "
+               "for vacancy counts; otherwise the oxygen-rich sampled structure is used. "
+               "The fixed physical oxygen shift is replaced by the temperature/pressure sweep.")
+    st.warning("Sampled finite-cell approximation; no configurational multiplicities or solid thermal free energies.")
+isotherm["parent_id"] = parent
+batch["isotherm"] = isotherm
 with st.expander("Advanced settings"):
     if calculate_missing:
         batch["spc_device"] = choose("SPC device", ["cpu", "cuda"], batch.get("spc_device", "cpu"), "batch_spc_device")
@@ -222,6 +252,73 @@ if csv_path.is_file():
                     st.success(f"{family.upper()} {scope}: {detail.get('fit_id')} — {', '.join(detail.get('calibration_formulas', []))}")
                     if detail.get("warning"):
                         st.warning(f"{family.upper()} {scope}: {detail['warning']}")
+    if isotherm["enabled"] and report.is_file():
+        st.subheader("Corrected oxygen vacancies vs oxygen partial pressure")
+        from dopingflow.corrected_vacancy_isotherm import STEM, generate_corrected_isotherm
+        if st.button("Update isotherm from saved energies (no target recalculation)"):
+            saved_report = json.loads(report.read_text())
+            calibration_inputs = saved_report.get("isotherm_calibration_inputs",
+                                                  {"experimental_source": source, "experimental_data": experimental_data})
+            if "isotherm_calibration_inputs" not in saved_report and isotherm["include_o2"]:
+                st.info("Legacy result: the separate O₂-reference curve uses the currently selected experimental source.")
+            with st.spinner("Generating pressure isotherm"):
+                generate_corrected_isotherm(report, root, isotherm, calibration_inputs)
+        iso_json = report.parent / (STEM + ".json")
+        if iso_json.is_file():
+            iso = json.loads(iso_json.read_text())
+            if iso.get("source_sha256") != hashlib.sha256(report.read_bytes()).hexdigest():
+                st.info("Saved isotherm belongs to older energies; update it from saved energies.")
+            elif iso.get("status") != "ok":
+                st.warning(iso.get("error", "Isotherm unavailable"))
+            else:
+                st.caption(f"Saved result: {iso['temperature_K']:g} K, {iso['population_mode']}; "
+                           f"reference: {iso['parent_id']}. " + iso["approximation"])
+                if iso.get("parent_inferred"):
+                    st.warning("The oxygen-rich sampled structure is the vacancy-count reference, not a verified pristine phase.")
+                if iso.get("excluded_ids"):
+                    st.warning("Excluded from this series: " + ", ".join(iso["excluded_ids"]))
+                for method, detail in iso["methods"].items():
+                    if detail["status"] != "ok":
+                        st.warning(f"{method.upper()}: {detail['error']}")
+                if iso.get("experiment_error"):
+                    st.warning(iso["experiment_error"])
+                import plotly.graph_objects as go
+                from dopingflow.corrected_vacancy_isotherm import LABELS
+                display = st.radio("Isotherm y-axis", ["Oxygen per cation (x)", "Vacancies per supercell", "Vacancy fraction"],
+                                   horizontal=True, key="iso_yaxis")
+                metric = {"Oxygen per cation (x)": "x", "Vacancies per supercell": "vacancies",
+                          "Vacancy fraction": "vacancy_fraction"}[display]
+                fig = go.Figure()
+                palette = {"raw": "#777777", "o2": "#377ef0", "m0": "#f39c35", "m1": "#df3838", "cce": "#159a68"}
+                for method, detail in iso["methods"].items():
+                    if detail["status"] == "ok":
+                        fig.add_scatter(x=[r["log10_pO2_over_p0"] for r in iso["rows"]],
+                                        y=[r[metric+"_"+method] for r in iso["rows"]],
+                                        name=LABELS[method], mode="lines", line=dict(color=palette[method]))
+                if iso.get("experiment"):
+                    def convert(x):
+                        v = iso["n_parent_oxygen"] - iso["n_cations"]*x
+                        return x if metric=="x" else v if metric=="vacancies" else v/iso["n_parent_oxygen"]
+                    fig.add_scatter(x=[r["log10_pO2_over_p0"] for r in iso["experiment"]],
+                                    y=[convert(r["x"]) for r in iso["experiment"]],
+                                    mode="lines+markers", name="Experiment", line=dict(color="black"))
+                fig.update_layout(xaxis_title="log₁₀(pO₂/p°), p° = 1 bar", yaxis_title=display,
+                                  title=f"Oxygen nonstoichiometry | {iso['temperature_K']:g} K")
+                st.plotly_chart(fig, use_container_width=True)
+                for suffix in ("csv", "json", "png"):
+                    path = iso_json.with_suffix("."+suffix)
+                    if path.is_file() and (suffix != "png" or iso.get("png_available")):
+                        st.download_button("Download isotherm "+suffix.upper(), path.read_bytes(), path.name,
+                                           key="iso_download_"+suffix)
+                if iso.get("experiment"):
+                    exp_path = iso_json.parent / (STEM + "_experiment.csv")
+                    if exp_path.is_file():
+                        st.download_button("Download experimental overlay CSV", exp_path.read_bytes(), exp_path.name,
+                                           key="iso_download_experiment")
+                if iso.get("png_error"):
+                    st.caption("PNG export unavailable: "+iso["png_error"])
+        else:
+            st.info("Generate the isotherm from the saved energy results using the button above.")
     for title, suffix, raw_col in (
         ("Formation enthalpy (eV/atom)", "formation_eV_per_atom", "formation_raw_eV_per_atom"),
         ("Vacancy formation energy (eV/supercell)", "vacancy_eV", "vacancy_raw_eV"),

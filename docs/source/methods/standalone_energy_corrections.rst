@@ -121,7 +121,8 @@ plus the explicit physical shift. Corrected vacancy energies add
 C(defect)-C(parent), with correlated parameter covariance propagated using
 the reaction feature vector. The shift must not include another empirical
 oxygen correction. No configurational entropy or pressure conversion is done
-in this batch mode. Missing or invalid methods and structures have explicit
+in the fixed-chemical-potential vacancy energy table; the separate optional
+pressure-isotherm postprocessor is described below. Missing or invalid methods and structures have explicit
 status/error fields; other rows continue. The GUI displays comparison plots
 and exports the same CSV and JSON.
 
@@ -228,3 +229,58 @@ CLI settings in [energy_correction_batch]::
 
 A single point is not a relaxation; corrected enthalpies of unrelaxed
 geometries are not equilibrium formation enthalpies.
+
+
+Corrected oxygen partial-pressure isotherms
+------------------------------------------
+
+The Energy Correction GUI enables a pressure isotherm by default; CLI users
+can opt in using the following subsection::
+
+    [energy_correction_batch.isotherm]
+    enabled = true
+    temperature_K = 1500.0
+    log10_p_min = -20.0
+    log10_p_max = 1.0
+    pressure_points = 211
+    population_mode = "boltzmann"
+    include_o2 = true
+    experiment_csv = ""
+
+Select a pristine parent in the GUI or set parent_id in energy_correction_batch
+(or its isotherm subsection). The analysis compares only structures with the
+same exact cation counts and parent series. Without a parent, a unique cation
+inventory is required and the oxygen-rich sampled structure is the reference
+for vacancy counts, not necessarily a pristine phase. The lowest energy per
+oxygen count is chosen separately for each method. Missing corrected energies
+or inconsistent fit IDs prevent that method's curve instead of silently
+dropping candidate configurations. Invalid imports and other series are listed
+as exclusions.
+
+At each pressure, the grand energy relative to the oxygen-rich minimum is
+E(N_O)-E(N_parent)+(N_parent-N_O)*mu_O(T,p). The oxygen chemical potential
+uses the existing NIST Shomate gas correction and ideal-gas pressure term
+with standard pressure 1 bar. Raw energies use the 0 K electronic gas
+reference; empirical 298 K calibrated energies use the 298 K enthalpy gas
+origin. The separate O2 curve uses the existing chemistry-specific arithmetic
+mean oxygen-reference calibration (minimum two references; its own phase
+matching limitations apply); M0/M1/CCE instead use corrected solid energies
+with the raw elemental oxygen reference, never adding that empirical O2
+shift again. The fixed batch physical delta_mu_O_eV is not added to a sweep.
+
+The default Boltzmann model assigns unit weight to each sampled minimum
+using total supercell grand energies, not per-atom energies. It is a finite
+sampled-cell approximation and does not include physical configurational
+degeneracies or solid thermal free energies. The ground_state alternative
+shows the sampled minimum grand-energy composition. Neither is a converged
+bulk thermodynamic prediction. Results include O/cation ratio x, missing
+oxygen count relative to the selected parent and fraction of missing sites.
+The optional experimental CSV requires temperature_K, log10_pO2_over_p0
+and x (O per cation), with points only from the selected temperature.
+
+Outputs are corrected_x_vs_pO2.csv, corrected_x_vs_pO2.json and PNG (when
+matplotlib is available). The GUI can regenerate the isotherm from existing
+corrected_energies.json without relaxation, target SPC or M0/M1/CCE refitting.
+The JSON records the source fingerprint, selected candidates, calibration
+diagnostics and approximations; experimental data remain on their own grid
+and are exported separately as corrected_x_vs_pO2_experiment.csv.

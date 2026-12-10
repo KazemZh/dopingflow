@@ -524,7 +524,8 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         writer = csv.DictWriter(handle, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(output_rows)
-    _write_json(out / "corrected_energies.json", {
+    report_path = out / "corrected_energies.json"
+    _write_json(report_path, {
         "reference_hash": content_hash(ref), "manifest_sha256": manifest_sha,
         "structures_dir": str(source_dir) if directory_mode else None,
         "directory_input_hash": content_hash(entries) if directory_mode else None,
@@ -535,7 +536,15 @@ def run_corrections_apply(raw: Mapping[str, Any], root: Path) -> Path:
         "delta_mu_O_eV": delta_mu, "rows": output_rows,
         "uncertainty_scope": "fitted parameter covariance only",
         "formation_convention": "raw elemental references; empirical 298 K formation enthalpy estimate",
+        "isotherm_calibration_inputs": {"experimental_source": cfg.get("experimental_source", raw.get("energy_correction", {}).get("experimental_source", "kingsbury")),
+            "experimental_data": cfg.get("experimental_data") or raw.get("energy_correction", {}).get("experimental_data")},
     })
+    settings = cfg.get("isotherm", {})
+    if settings.get("enabled", False):
+        from dopingflow.corrected_vacancy_isotherm import generate_corrected_isotherm
+        options = dict(settings)
+        options.setdefault("parent_id", cfg.get("parent_id", ""))
+        generate_corrected_isotherm(report_path, root, options, _json(report_path)["isotherm_calibration_inputs"])
     return csv_path
 
 

@@ -134,7 +134,13 @@ def test_ceria_batch_three_families_and_reaction_covariance(tmp_path, monkeypatc
     output = batch.run_corrections_apply({"energy_correction_batch": {
         **source, "provenance": signature,
         "allow_unverified_energy_binding": True,
+        "isotherm": {"enabled": True, "parent_id": "parent", "include_o2": False, "pressure_points": 5},
     }}, tmp_path)
+    isotherm = json.loads((output.parent / "corrected_x_vs_pO2.json").read_text())
+    assert isotherm["status"] == "ok", isotherm.get("error")
+    assert all(isotherm["methods"][m]["status"] == "ok" for m in ("raw", "m0", "m1", "cce"))
+    assert isotherm["excluded_ids"] == ["invalid"]
+    assert len(isotherm["rows"]) == 5
     rows = json.loads(output.with_suffix(".json").read_text())["rows"]
     by_id = {row["structure_id"]: row for row in rows}
     p, d, bad = (by_id[name] for name in ("parent", "defect", "invalid"))

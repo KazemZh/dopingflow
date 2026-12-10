@@ -1,0 +1,110 @@
+import json
+import math
+import pytest
+
+from dopingflow.corrected_vacancy_isotherm import (
+    select_series, minima_for_method, evaluate_isotherm, oxygen_standard_delta,
+    read_experiment, generate_corrected_isotherm,
+)
+from dopingflow.vacancy_analysis import K_B_EV_PER_K
+
+
+def row(sid, n, energy, cations=4, fit="a"):
+    return {"structure_id": sid, "status": "ok", "composition": json.dumps({"Ce": cations, "O": n}),
+            "energy_raw_eV": energy, "m0_status": "ok", "m0_energy_eV": energy-.2*n,
+            "m0_fit_id": fit}
+
+
+def test_pressure_sign_and_stable_boltzmann():
+    t = 1500
+    minima = {8: (-100., "parent"), 7: (-93., "defect")}
+    mu = -7 - oxygen_standard_delta(t, False)
+    values = evaluate_isotherm(minima, t, [-100., 0., 100.], mu, 8, 4)
+    assert values[0]["x"] == pytest.approx(1.75)
+    assert values[1]["x"] == pytest.approx(1.875)
+    assert values[1]["vacancies"] == pytest.approx(.5)
+    assert values[2]["x"] == pytest.approx(2)
+    assert values[2]["vacancy_fraction"] == pytest.approx(0., abs=1e-12)
+
+
+def test_minima_per_count_and_fit_consistency():
+    rows = [row("parent", 8, -100), row("d1", 7, -93), row("d2", 7, -94)]
+    cations, series, parent, n = select_series(rows)
+    assert (cations, parent, n) == ((("Ce", 4),), "parent", 8)
+    assert minima_for_method(series, "m0")[7][1] == "d2"
+    rows[-1]["m0_fit_id"] = "different"
+    with pytest.raises(ValueError, match="Different correction fits"):
+        minima_for_method(series, "m0")
+    rows[-1]["m0_status"] = "error"
+    with pytest.raises(ValueError, match="Incomplete correction coverage"):
+        minima_for_method(series, "m0")
+
+
+def test_fixed_inventory_and_298k_reference():
+    rows = [row("p", 8, -100), row("d", 7, -93), row("small", 3, -45, cations=2)]
+    with pytest.raises(ValueError, match="Select a pristine parent"):
+        select_series(rows)
+    assert len(select_series(rows, "p")[1]) == 2
+    assert oxygen_standard_delta(1500, False)-oxygen_standard_delta(1500, True) == pytest.approx(8.683/(2*96.4853321233))
+
+
+def test_experimental_temperature_filter(tmp_path):
+    p = tmp_path / "experiment.csv"
+    p.write_text("temperature_K,log10_pO2_over_p0,x\n1500,-10,1.9\n1200,-10,1.99\n")
+    assert read_experiment(p,1500) == [{"log10_pO2_over_p0": -10., "x":1.9}]
+    with pytest.raises(ValueError, match="No experimental"):
+        read_experiment(p,1300)
+
+
+def test_generate_saved_results_and_unavailable_method(tmp_path):
+    p = tmp_path / "corrected_energies.json"
+    rows = [row("p",8,-100), row("d",7,-93)]
+    p.write_text(json.dumps({"rows":rows,"models":{"m0":{},"cce":{}},
+                             "elemental_energies_eV_per_atom":{"O":-5.}}))
+    result = generate_corrected_isotherm(p,tmp_path,{"include_o2":False,"pressure_points":3})
+    assert result["status"] == "ok", result.get("error")
+    assert result["methods"]["cce"]["status"] == "unavailable"
+    assert result["methods"]["m0"]["status"] == "ok"
+    assert len(result["rows"]) == 3
+    assert (tmp_path/"corrected_x_vs_pO2.csv").is_file()
+    assert (tmp_path/"corrected_x_vs_pO2.json").is_file()
+    assert "x_cce" not in result["rows"][0]
+    assert result["source_sha256"]
+
+
+
+def test_separate_o2_calibration_not_applied_to_solid_correction(tmp_path, monkeypatch):
+    from dopingflow import corrected_vacancy_isotherm as iso, oxygen_calibration as oc
+    from dopingflow.corrections import content_hash
+    reference = tmp_path / "reference_structures/reference_energies.json"
+    reference.parent.mkdir()
+    reference.write_text(json.dumps({}))
+    monkeypatch.setattr(iso, "validate_reference_energy_provenance", lambda r: None)
+    calls = []
+    def fit(request, **identity):
+        calls.append(request)
+        return {"mu_O_reference_eV": -4.8, "method": "test"}
+    monkeypatch.setattr(oc, "fit_oxygen_reference", fit)
+    p = tmp_path / "corrected_energies.json"
+    p.write_text(json.dumps({"rows": [row("p",8,-100), row("d",7,-93)],
+                             "models": {"m0":{}}, "reference_hash": content_hash({}),
+                             "backend_signature": {"backend":"mace", "model":"small"},
+                             "elemental_energies_eV_per_atom": {"O":-5.}}))
+    result = generate_corrected_isotherm(p,tmp_path,{"pressure_points":3})
+    assert result["status"] == "ok", result.get("error")
+    assert len(calls) == 1 and calls[0].target_elements == ("Ce",)
+    assert result["methods"]["o2"]["mu_O_reference_eV"] == pytest.approx(-4.8)
+    assert result["methods"]["m0"]["mu_O_reference_eV"] == pytest.approx(-5)
+    assert result["methods"]["raw"]["mu_O_reference_eV"] == pytest.approx(-5)
+    # M0 adds -0.2 per O, equivalent to raising the oxygen reference by 0.2.
+    for point in result["rows"]:
+        assert point["x_m0"] == pytest.approx(point["x_o2"])
+
+
+def test_inferred_parent_respects_saved_assignment():
+    p, d = row("p",8,-100), row("d",7,-93)
+    d["parent_id"] = "p"
+    assert select_series([p,d])[2] == "p"
+    d["parent_id"] = "missing"
+    with pytest.raises(ValueError, match="no valid energy"):
+        select_series([p,d])
