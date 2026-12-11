@@ -19,6 +19,7 @@ from dopingflow.vacancy_analysis import (
 from dopingflow.isotherm_solid_models import (
     redox_capacity, validate_capacity, end_member_vacancies, end_member_derivative,
     sampled_log_multiplicity, hull_diagnostics, entropy_over_kb,
+    end_member_entropy_over_kb, reference_entropy_slope, ENTROPY_REFERENCES,
 )
 
 STEM = "corrected_x_vs_pO2"
@@ -177,7 +178,8 @@ def minima_for_method(series, method):
 
 
 def evaluate_isotherm(minima, temperature, log_pressures, mu_reference, n_parent, n_cations,
-                      calibrated=False, mode="boltzmann", entropy="none", n_redox=0, z=1):
+                      calibrated=False, mode="boltzmann", entropy="none", n_redox=0, z=1,
+                      entropy_reference="absolute_ideal"):
     """Use total supercell energies; subtract a common reference before exponentiating."""
     if mode not in ("boltzmann", "ground_state", "end_member"):
         raise ValueError("Unknown isotherm population mode")
@@ -188,6 +190,10 @@ def evaluate_isotherm(minima, temperature, log_pressures, mu_reference, n_parent
     counts = sorted(minima)
     n_min = counts[0]
     validate_capacity(n_parent,n_min,entropy,n_redox,z)
+    if entropy_reference not in ENTROPY_REFERENCES:
+        raise ValueError("Unknown entropy reference convention")
+    if mode!="end_member" and entropy_reference!="absolute_ideal":
+        raise ValueError("Endpoint-normalized entropy is available only for the continuous end-member model")
     if mode=="end_member" and len(counts)!=2:
         raise ValueError("End-member model requires exactly two oxygen counts; use explicit sampled mode for intermediate structures")
     kbt=K_B_EV_PER_K*temperature
@@ -199,7 +205,7 @@ def evaluate_isotherm(minima, temperature, log_pressures, mu_reference, n_parent
         pressure_delta = oxygen_pressure_delta_mu_eV_per_O(temperature, 10.0**logp, 1.0)
         mu = mu_reference + standard + pressure_delta
         if mode=="end_member":
-            mean_o=n_parent-end_member_vacancies(mu,n_parent,n_min,slope,kbt,entropy,n_redox,z)
+            mean_o=n_parent-end_member_vacancies(mu,n_parent,n_min,slope,kbt,entropy,n_redox,z,entropy_reference)
         else:
             grand = [minima[n][0]-baseline+(n_parent-n)*mu-kbt*mult for n,mult in zip(counts,log_mult)]
             lowest = min(grand)
@@ -290,6 +296,7 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
             raise ValueError("Use 100–6000 K, -100 <= log pressure min < max <= 100 and 2–5001 points")
         mode = settings.get("population_mode", "boltzmann")
         entropy = settings.get("entropy_model","none")
+        entropy_reference=settings.get("entropy_reference","absolute_ideal")
         parent = str(settings.get("parent_id") or "")
         series_id = str(settings.get("series_id") or "")
         cations, series, parent_id, n_parent = select_series(report["rows"], parent, series_id)
@@ -306,7 +313,16 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
             raise ValueError("End-member model requires exactly two oxygen counts; choose a sampled model")
         n_redox,z=redox_capacity(cations,entropy,settings.get("redox_cation",""),settings.get("cation_charge_change",1))
         validate_capacity(n_parent,n_min,entropy,n_redox,z)
+        if entropy_reference not in ENTROPY_REFERENCES:
+            raise ValueError("Unknown entropy reference convention")
+        if mode!="end_member" and entropy_reference!="absolute_ideal":
+            raise ValueError("Endpoint-normalized entropy is available only for the continuous end-member model")
+        ref_slope=reference_entropy_slope(n_parent,n_min,entropy,n_redox,z,entropy_reference)
         warnings=[]
+        if entropy_reference=="end_member_normalized":
+            warnings.append("Endpoint-normalized ideal sublattice model (Sai Gautam et al. 2020, Eq. 23 without excess terms for ceria). "
+                            "Assumes calculated end-member energies approximate endpoint Gibbs energies; "
+                            "L0/L1 interactions and competing phases are not included.")
         if n_counts==2 and mode!="end_member":
             warnings.append("Only two sampled compositions: a sharp two-state transition is expected; intermediate compositions are absent.")
         if series_id:
@@ -348,7 +364,8 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
                     mu_ref = _finite(oxygen_fit["mu_O_reference_eV"], "Calibrated oxygen reference")
                 values = evaluate_isotherm(minima, temperature, pressures, mu_ref, n_parent,
                                            n_cations, calibrated=method != "raw", mode=mode,
-                                           entropy=entropy,n_redox=n_redox,z=z)
+                                           entropy=entropy,n_redox=n_redox,z=z,
+                                           entropy_reference=entropy_reference)
                 detail = {"status": "ok", "mu_O_reference_eV": mu_ref,
                     "thermal_reference": "298 K enthalpy" if method != "raw" else "0 K electronic",
                     "minima": [{"n_oxygen": n, "energy_eV": e, "structure_id": sid}
@@ -358,7 +375,7 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
                     "oxygen_removal_eV_per_O_at_reference":
                         (minima[n_min][0]-minima[n_parent][0])/(n_parent-n_min)+mu_ref,
                     "free_energy_diagnostics": hull_diagnostics(minima,n_parent,n_cations,K_B_EV_PER_K*temperature,
-                        entropy,n_redox,z,continuous=mode=="end_member")}
+                        entropy,n_redox,z,continuous=mode=="end_member",entropy_reference=entropy_reference)}
                 if mode=="end_member":
                     # Report the assumed continuous free energy separately from actual calculated points.
                     slope=(minima[n_min][0]-minima[n_parent][0])/(n_parent-n_min)
@@ -367,12 +384,15 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
                     for i in range(101):
                         v=(n_parent-n_min)*i/100
                         h=(slope+mu_ref)*v
-                        s=entropy_over_kb(v,n_parent,entropy,n_redox,z)
-                        derivative=end_member_derivative(v,n_parent,slope,kbt,entropy,n_redox,z)
+                        s=end_member_entropy_over_kb(v,n_parent,n_min,entropy,n_redox,z,entropy_reference)
+                        derivative=end_member_derivative(v,n_parent,slope,kbt,entropy,n_redox,z,
+                            n_min=n_min,entropy_reference=entropy_reference)
                         pressure=(-derivative-mu_ref-oxygen_standard_delta(temperature,method!="raw"))/(0.5*kbt*math.log(10))
                         grid.append(dict(x=(n_parent-v)/n_cations,
                             relative_removal_enthalpy_eV_per_cation=h/n_cations,
                             minus_T_S_eV_per_cation=-kbt*s/n_cations,
+                            minus_T_S_ideal_eV_per_cation=-kbt*entropy_over_kb(v,n_parent,entropy,n_redox,z)/n_cations,
+                            entropy_reference_term_eV_per_cation=kbt*v*ref_slope/n_cations,
                             relative_removal_free_energy_eV_per_cation=(h-kbt*s)/n_cations,
                             mu_O_solid_eV=-derivative if math.isfinite(derivative) else None,
                             equilibrium_log10_pO2=pressure if math.isfinite(pressure) else None))
@@ -415,7 +435,8 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
                             v=n_parent-point["x"]*n_cations
                             if not 0<v<n_parent-n_min:
                                 continue
-                            mu=-end_member_derivative(v,n_parent,slope,kbt,entropy,n_redox,z)
+                            mu=-end_member_derivative(v,n_parent,slope,kbt,entropy,n_redox,z,
+                                n_min=n_min,entropy_reference=entropy_reference)
                             predicted=(mu-d["mu_O_reference_eV"]-oxygen_standard_delta(temperature,method!="raw"))/(0.5*kbt*math.log(10))
                             if math.isfinite(predicted):
                                 errors.append(abs(predicted-point["log10_pO2_over_p0"]))
@@ -424,7 +445,11 @@ def generate_corrected_isotherm(report_path: Path, root: Path, settings: Mapping
             except Exception as exc:
                 experiment_error = str(exc)
         result.update(status="ok", temperature_K=temperature, population_mode=mode, parent_id=parent_id,
-                      series_id=series_id,entropy_model=entropy,redox_cation=settings.get("redox_cation","") if n_redox else None,
+                      series_id=series_id,entropy_model=entropy,entropy_reference=entropy_reference,
+                      entropy_reference_slope_kB_per_O=ref_slope,
+                      entropy_reference_energy_eV_per_O=K_B_EV_PER_K*temperature*ref_slope,
+                      entropy_reference_pressure_shift_log10=-2*ref_slope/math.log(10),
+                      redox_cation=settings.get("redox_cation","") if n_redox else None,
                       redox_site_count=n_redox,cation_charge_change=z if n_redox else None,
                       sampled_oxygen_counts=n_counts,warnings=warnings,experiment_temperature_K=matched_temperature,
                       settings=dict(settings),

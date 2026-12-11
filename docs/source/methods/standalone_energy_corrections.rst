@@ -350,3 +350,44 @@ recognized series** writes each to its own subfolder in isotherm_series.
 The assumed continuous free-energy curve and solid oxygen chemical potential
 are recorded separately from sampled-energy diagnostics and can be exported
 from the GUI. Endpoint divergences are stored as null, not finite estimates.
+
+
+End-member entropy reference convention
+---------------------------------------
+
+The continuous model supports two entropy reference conventions via
+`entropy_reference` in the isotherm configuration:
+
+* `absolute_ideal` (default, backward compatible): use the full ideal
+  oxygen-site and/or redox-site mixing entropy.
+* `end_member_normalized`: subtract the linear interpolation of endpoint
+  ideal entropies. For vacancy count v and maximum sampled count V,
+  S_eff(v) = S_ideal(v) - (v/V) S_ideal(V); the oxygen-rich reference has
+  zero ideal entropy by construction. The supplied endpoint energies
+  approximate the endpoint Gibbs energies. This preserves both input
+  endpoint energies at finite T and changes dG/dv by +T S_ideal(V)/V.
+
+For undoped ceria with oxygen_cation mixing, Ce as redox cation, valence
+change 1 and x from 1.5 to 2, this is the ideal portion of Eq. (23) of
+Sai Gautam, Stechel and Carter, Advanced Theory and Simulations (2020),
+DOI 10.1002/adts.202000112 (L0=L1=0). The paper also includes excess
+interactions and competing phases, which this option does not implement.
+At fixed x and identical input energies/gas convention, the normalized
+pressure shifts by -2 S_ideal(V)/(V k_B ln(10)), about -1.954 decades for
+ceria, regardless of T. No empirical fitting to experimental isotherms
+is performed. The option is generalized to the selected ideal sublattices
+and is restricted to continuous end-member mode. Discrete sampled models
+retain their original multiplicity convention. All diagnostics, inverse
+pressure errors and exported curves use the same selected convention.
+
+Example (other settings as above)::
+
+    [energy_correction_batch.isotherm]
+    population_mode = "end_member"
+    entropy_model = "oxygen_cation"
+    entropy_reference = "end_member_normalized"
+    redox_cation = "Ce"
+    cation_charge_change = 1
+
+Use the saved-energies update button to compare conventions without
+recomputing or refitting solid energies.

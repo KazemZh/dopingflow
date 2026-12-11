@@ -192,9 +192,19 @@ if isotherm["enabled"]:
                        min_value=1,max_value=6,value=int(isotherm.get("cation_charge_change",1)),step=1))
         st.caption("Assume initially high-valence redox sites, 2 electrons per removed oxygen and random independent mixing.")
     if isotherm["population_mode"]=="end_member":
+        isotherm["entropy_reference"]=choose("End-member entropy reference",
+            ["absolute_ideal","end_member_normalized"],isotherm.get("entropy_reference","absolute_ideal"),
+            "isotherm_entropy_reference",format_func=lambda v:{
+                "absolute_ideal":"Absolute ideal mixing (existing model)",
+                "end_member_normalized":"End-member-normalized sublattice mixing (Sai Gautam et al., Eq. 23 without excess terms)"
+            }[v])
+        if isotherm["entropy_reference"]=="end_member_normalized":
+            st.caption("Subtract the linear interpolation of endpoint ideal entropies; preserve both input Gibbs energy endpoints. "
+                       "The paper's L0/L1 excess interaction terms are not included.")
         st.warning("Assumes linear enthalpy and a common solid-solution lattice between two endpoints. "
                    "Intermediate structures and vacancy interactions are not calculated.")
     else:
+        isotherm["entropy_reference"]="absolute_ideal"
         st.caption("Sampled structures only; ideal multiplicities approximate all arrangements by the minimum energy.")
     isotherm["all_series"]=st.checkbox("Generate separate isotherm files for all recognized series on RUN",
                                        value=bool(isotherm.get("all_series",False)))
@@ -346,6 +356,10 @@ if csv_path.is_file():
                            f"series: {iso.get('series_id') or iso['parent_id']}; entropy: {iso.get('entropy_model','none')}. " + iso["approximation"])
                 if iso.get("settings")!=options:
                     st.info("Displayed curve is a saved result. Update to apply the current settings.")
+                if iso.get("entropy_reference")=="end_member_normalized":
+                    st.caption(f"Entropy reference: end-member normalized; linear reference contribution "
+                               f"{iso['entropy_reference_energy_eV_per_O']:.6f} eV/O; "
+                               f"pressure displacement relative to absolute mixing {iso['entropy_reference_pressure_shift_log10']:.4f} decades.")
                 for warning in iso.get("warnings",[]):
                     st.warning(warning)
                 if iso.get("sampled_oxygen_counts"):
@@ -371,7 +385,8 @@ if csv_path.is_file():
                         therm=pd.DataFrame(continuous)
                         st.line_chart(therm.pivot(index="x",columns="method",values="relative_removal_free_energy_eV_per_cation"))
                         st.line_chart(therm.pivot(index="x",columns="method",values="mu_O_solid_eV"))
-                        st.caption("Interpolated enthalpy plus ideal entropy, not explicit intermediate structures. Divergent endpoint derivatives are omitted.")
+                        st.line_chart(therm.pivot(index="x",columns="method",values="minus_T_S_eV_per_cation"))
+                        st.caption("Interpolated endpoint energy plus selected mixing contribution, not explicit intermediate structures. Divergent endpoint derivatives are omitted.")
                         st.download_button("Download assumed free-energy data",therm.to_csv(index=False),
                                            "assumed_continuous_free_energy.csv","text/csv",key="iso_free_energy")
                 if iso.get("parent_inferred"):

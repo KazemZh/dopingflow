@@ -193,3 +193,61 @@ def test_continuous_diagnostics_and_real_bulk_reference(tmp_path):
     assert m0["assumed_continuous_free_energy"][0]["mu_O_solid_eV"] is None
     assert m0["assumed_continuous_free_energy"][-1]["mu_O_solid_eV"] is None
     assert len(m0["free_energy_diagnostics"])==2
+
+
+def test_eq23_reference_entropy_and_pressure_shift():
+    from dopingflow.isotherm_solid_models import (
+        end_member_entropy_over_kb, end_member_derivative, reference_entropy_slope,
+        end_member_vacancies,
+    )
+    kbt=K_B_EV_PER_K*1500
+    n_parent,n_min,n_redox=200,150,100
+    v=25.
+    reference="end_member_normalized"
+    slope=10.
+    shift=reference_entropy_slope(n_parent,n_min,"oxygen_cation",n_redox,1,reference)
+    expected=-4*(.75*math.log(.75)+.25*math.log(.25))
+    assert shift==pytest.approx(expected)
+    for endpoint in (0.,50.):
+        assert end_member_entropy_over_kb(endpoint,n_parent,n_min,"oxygen_cation",n_redox,1,reference)==pytest.approx(0.)
+    x=2-v/n_redox
+    def phi(y):
+        return y*math.log(y) if y>0 else 0.
+    g_eq23=(2-x)*slope-2*(4-2*x)*kbt*(phi(.75)+phi(.25))+kbt*(phi(2*x-3)+phi(4-2*x))+2*kbt*(phi(x/2)+phi(1-x/2))
+    def g(v):
+        return slope*v-kbt*end_member_entropy_over_kb(v,n_parent,n_min,"oxygen_cation",n_redox,1,reference)
+    assert g(v)/n_redox==pytest.approx(g_eq23)
+    derivative=end_member_derivative(v,n_parent,slope,kbt,"oxygen_cation",n_redox,1,
+                                     n_min=n_min,entropy_reference=reference)
+    assert derivative==pytest.approx((g(v+1e-4)-g(v-1e-4))/2e-4,rel=1e-8)
+    assert end_member_vacancies(-derivative,n_parent,n_min,slope,kbt,"oxygen_cation",n_redox,1,reference)==pytest.approx(v)
+    shift_log=-2*shift/math.log(10)
+    minima={200:(-1000.,"p"),150:(-500.,"d")}
+    pressures=[-16,-12,-8]
+    old=evaluate_isotherm(minima,1500,pressures,-5,200,100,True,"end_member","oxygen_cation",100,1)
+    new=evaluate_isotherm(minima,1500,[p+shift_log for p in pressures],-5,200,100,True,"end_member","oxygen_cation",100,1,reference)
+    assert [r["x"] for r in new]==pytest.approx([r["x"] for r in old],abs=1e-12)
+    with pytest.raises(ValueError,match="only for the continuous"):
+        evaluate_isotherm(minima,1500,pressures,-5,200,100,True,"boltzmann","oxygen_cation",100,1,reference)
+
+
+def test_normalized_report_pressure_and_endpoints(tmp_path):
+    p=tmp_path/"corrected_energies.json"
+    exp=tmp_path/"experiment.csv"
+    exp.write_text("temperature_K,log10_pO2_over_p0,x\n1500,-10,1.9\n")
+    rows=[row("p",8,-100),row("d",6,-80)]
+    p.write_text(json.dumps({"rows":rows,"models":{"m0":{}},
+                             "elemental_energies_eV_per_atom":{"O":-5.}}))
+    settings={"include_o2":False,"pressure_points":5,"experiment_csv":exp.name,
+              "population_mode":"end_member","entropy_model":"oxygen_cation","redox_cation":"Ce",
+              "entropy_reference":"end_member_normalized"}
+    result=generate_corrected_isotherm(p,tmp_path,settings)
+    assert result["status"]=="ok",result.get("error")
+    assert result["entropy_reference"]=="end_member_normalized"
+    assert result["entropy_reference_pressure_shift_log10"]==pytest.approx(-1.9538,abs=.001)
+    for d in result["methods"].values():
+        assert d["status"]=="ok",d.get("error")
+        grid=d["assumed_continuous_free_energy"]
+        for endpoint in (grid[0],grid[-1]):
+            assert endpoint["minus_T_S_eV_per_cation"]==pytest.approx(0.)
+        assert d["experiment_pressure_points"]==1
