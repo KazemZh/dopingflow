@@ -1250,9 +1250,11 @@ keeps H on the slab. Inspect or download the recommended geometry, then use
 **Surface Pourbaix → Coverage and coadsorption** to reuse retained motifs.
 Manual Molecule Preparation remains optional.
 
-See the [automatic Pd example](examples/surface_pourbaix/automatic_adsorption.toml)
+See the [automatic Pd formic-acid example](examples/surface_pourbaix/automatic_adsorption.toml)
 and [search and ranking conventions](docs/source/methods/surface_pourbaix.rst).
-Run `dopingflow adsorption-search -c input.toml` before the Pourbaix stage.
+The example discovers your existing Pd surface results, then lets you select
+the exact surfaces in the Automatic Adsorption page. Run
+`dopingflow adsorption-search -c input.toml` before the Pourbaix stage.
 
 Choose **DopingFlow**, **DockOnSurf**, **AdsorbML (FAIR-Chem placement)** or
 **Hybrid** in Automatic Adsorption. The optional libraries generate starting

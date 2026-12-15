@@ -521,9 +521,11 @@ Automatic adsorption search
 
 Start on **Automatic Adsorption** for a new molecule. The older Molecule
 Preparation page remains available for manual control. Install the molecular
-extra in the environment running the GUI. Use a project with prepared
-surface results or enter slab paths. Verify the displayed calculator and
-exposed face. Save changes to those settings in Surface Pourbaix first.
+extra in the environment running the GUI. Open the project that contains your
+previously generated Pd surfaces. Leave the optional slab-path box blank to
+discover the saved surface results, then select the Pd surface IDs to search.
+Verify the displayed calculator and exposed face. Save changes to those
+settings in Surface Pourbaix first.
 
 Enter a species name and SMILES, upload XYZ/MOL/SDF, or provide a file path.
 For formic acid use O=CO. Choose a generator and effort and optionally try H dissociation.
@@ -532,8 +534,16 @@ the chosen species on each selected slab. Repeat for additional species.
 Preview saves the inputs for a later cluster run. Transfer input.toml, slabs
 and molecular_conformers together. Saving rewrites TOML formatting.
 
-For a standalone CLI example copy examples/surface_pourbaix/automatic_adsorption.toml
-to input.toml beside Pd111.vasp. Run::
+For the Pd formic-acid workflow, merge the
+``[surface_pourbaix]`` section from
+``examples/surface_pourbaix/automatic_adsorption.toml`` into the existing
+project ``input.toml``. Keep its ``[surface]`` section so the workflow can
+resolve the surface output directory and saved slab table. Set
+``surface_include`` to exact Pd surface IDs, or leave it empty and choose the
+surfaces on the GUI page. The example uses SMILES ``O=CO``, searches native
+placements, and enables single-H dissociation as a candidate reaction. The
+``counts = [1, 2]`` setting requests one- and two-molecule coverages after the
+single-molecule motif search. Run::
 
     dopingflow adsorption-search -c input.toml --dry-run
     dopingflow adsorption-search -c input.toml

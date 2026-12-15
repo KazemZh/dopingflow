@@ -94,8 +94,28 @@ section.setdefault("screen", {})["relax"] = True
 try:
     cfg = parse_surface_pourbaix_config(raw, root)
     targets = discover_surface_pourbaix_targets(cfg)
+    # Show the available surfaces even when a previous run saved a filter.
+    # The selected IDs are persisted below as exact surface_include entries.
+    available_raw = dict(raw)
+    available_section = dict(section)
+    available_section["surface_include"] = []
+    available_raw["surface_pourbaix"] = available_section
+    available_cfg = parse_surface_pourbaix_config(available_raw, root)
+    available_targets = discover_surface_pourbaix_targets(available_cfg)
     screen = cfg["screen"]
-    st.write("Selected surfaces", [t.surface_id for t in targets])
+    defaults = [t.surface_id for t in targets]
+    if not cfg["surface_include"]:
+        defaults = [t.surface_id for t in available_targets]
+    selected_surface_ids = st.multiselect(
+        "Surfaces to search",
+        options=[t.surface_id for t in available_targets],
+        default=defaults,
+        help="Choose the previously generated Pd surfaces to include. This saves exact surface IDs in input.toml.",
+        key="automatic_adsorption_surfaces",
+    )
+    section["surface_include"] = selected_surface_ids
+    cfg = parse_surface_pourbaix_config(raw, root)
+    targets = discover_surface_pourbaix_targets(cfg)
     st.caption(
         f"Using {screen['backend']} / {screen['model']} / {screen['task']} on {screen['device']}. Face selection is {cfg['placement_side']}. Change these in Surface Pourbaix if needed."
     )

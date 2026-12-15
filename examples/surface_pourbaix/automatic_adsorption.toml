@@ -1,9 +1,13 @@
-# Supply your prepared slab or remove slab_files to discover surface results.
+# Merge this section into the existing Pd project input.toml. Keep its [surface]
+# settings so DopingFlow can find the already generated Pd slabs in 08_surfaces.
 [surface_pourbaix]
 enabled = true
-slab_files = ["Pd111.vasp"]
+source_mode = "surface"
+surface_include = []  # choose exact Pd surface IDs in the Automatic Adsorption page
+max_surfaces = 10
 placement_side = "top"
 state_families = ["clean"]
+outdir = "10_surface_pourbaix_formic_acid"
 
 [surface_pourbaix.screen]
 backend = "mace"
@@ -28,7 +32,7 @@ effort = "Standard"  # Quick, Standard, Thorough, Custom, Adaptive or Exhaustive
 dissociate = true
 retain = 5
 window_eV = 0.5
-counts = [1, 2]
+counts = [1, 2]  # one- and two-molecule coverages in the Pourbaix search
 
 # Optional coadsorbed H, balanced against CHE.
 # [surface_pourbaix.adsorbates.H]
