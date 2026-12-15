@@ -350,6 +350,66 @@ dopingflow vacancies-finalize -c input.toml --verbose
 This command checks/builds only the ordinary final vacancy calculator. It loads
 the persisted Stage-1 selection and continues from the same search tree.
 
+**Moved GRACE search to a new machine (for example Kailash → CLAIX)?**
+
+Keep the original relaxed parent structures and the separate GRACE output
+archive in their existing relative layout. In `[vacancies]`, set
+`parent_directory` to the transferred original parents and
+`output_directory` to the transferred GRACE archive, e.g.:
+
+```toml
+parent_source = "directory"
+parent_directory = "Ti-Mn-Nb-Ta-Ce-Ru-In-Sn-Sb-complete"
+output_directory = "vacancy-MC-2x2x2"
+parent_pick = "lowest_energy"
+backend = "mace"
+model = "mh-1"
+task = "matpes_r2scan"
+device = "cuda"
+```
+
+Before requesting a GPU job, run this **read-only, no-model** preflight on
+the login node from the directory containing `input.toml`:
+
+```bash
+dopingflow vacancies-finalize -c input.toml --check-only --verbose
+```
+
+The preflight checks each selected candidate, original parent files,
+GRACE model identity, vacancy counts and supercell. When a checkpoint
+was moved, DopingFlow first tries to reproduce its original absolute-path
+fingerprint from the recorded source-parent path and the bytes of the
+transferred structures. It never modifies the saved GRACE fingerprint.
+
+**Legacy historical configuration not recoverable?** An archive generated
+with a different `input.toml` may not match the historical fingerprint even
+on the original machine. Only after investigating this discrepancy, opt in to
+the explicitly **weaker independent archive consistency audit**:
+
+```toml
+[vacancies]
+allow_legacy_archive_fingerprint_mismatch = true
+```
+
+```bash
+dopingflow vacancies-finalize -c input.toml --check-only --verbose
+```
+
+This opt-in checks the archived parent ID, MC model metadata, vacancy
+counts, supercell, selection lists, all selected candidate and GRACE scan
+metadata, finite recorded GRACE energies, original source path suffixes,
+and first/last selected structure compositions and lattices for each vacancy
+count. The check **does not recover the exact historical search parameters**,
+nor does it certify every archived POSCAR or reproduce the original Monte
+Carlo trajectory. It is intended for independently re-evaluating saved
+structures with the final MACE backend when preserving the full old search
+configuration is impossible. Keep the original archives backed up and
+record the limitation in the resulting analysis.
+
+Once preflight passes, request the appropriate GPU allocation and run
+`dopingflow vacancies-finalize -c input.toml --verbose`.
+
+
 ### Parent selection and dedicated output tree
 
 The staged workflow supports composition filtering, one-parent-per-composition
@@ -1250,9 +1310,11 @@ keeps H on the slab. Inspect or download the recommended geometry, then use
 **Surface Pourbaix → Coverage and coadsorption** to reuse retained motifs.
 Manual Molecule Preparation remains optional.
 
-See the [automatic Pd example](examples/surface_pourbaix/automatic_adsorption.toml)
+See the [automatic Pd formic-acid example](examples/surface_pourbaix/automatic_adsorption.toml)
 and [search and ranking conventions](docs/source/methods/surface_pourbaix.rst).
-Run `dopingflow adsorption-search -c input.toml` before the Pourbaix stage.
+The example discovers your existing Pd surface results, then lets you select
+the exact surfaces in the Automatic Adsorption page. Run
+`dopingflow adsorption-search -c input.toml` before the Pourbaix stage.
 
 Choose **DopingFlow**, **DockOnSurf**, **AdsorbML (FAIR-Chem placement)** or
 **Hybrid** in Automatic Adsorption. The optional libraries generate starting

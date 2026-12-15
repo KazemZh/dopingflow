@@ -13,15 +13,17 @@ not need to be installed in the same Python environment.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import hashlib
 import json
 import logging
 import math
+import re
 from pathlib import Path
 import time
 from typing import Any
 
+import numpy as np
 from pymatgen.core import Structure
 from pymatgen.io.vasp import Poscar
 
@@ -55,8 +57,16 @@ def _search_fingerprint(
     mc_cfg: MonteCarloSearchCalculatorConfig,
     explicit_counts: tuple[int, ...] | None,
     *source_paths: Path,
+    source_identity_paths: tuple[Path, ...] | None = None,
 ) -> str:
-    """Fingerprint only search-space and MC-search settings, not final relaxation."""
+    """Fingerprint search settings and source bytes, optionally with archived path identities.
+
+    source_identity_paths allows an old search hash to be reproduced using the
+    transferred POSCAR bytes but the original (now inaccessible) absolute paths.
+    """
+    if source_identity_paths is not None and len(source_identity_paths) != len(source_paths):
+        raise ValueError("source_identity_paths must match source_paths")
+    identities = source_paths if source_identity_paths is None else source_identity_paths
     data = _base._jsonable_config(cfg)
     data.pop("analysis", None)
     for key in (
@@ -83,7 +93,8 @@ def _search_fingerprint(
             list(explicit_counts) if explicit_counts is not None else None
         ),
         "sources": {
-            str(path.resolve()): _base._file_sha256(path) for path in source_paths
+            str(identity.resolve()): _base._file_sha256(current)
+            for identity, current in zip(identities, source_paths)
         },
     }
     return _sha256_payload(payload)
@@ -195,6 +206,147 @@ def _composition_fields(
     return fields, dopant_counts
 
 
+def _calculator_identity_matches(
+    metadata: dict[str, Any], mc_cfg: MonteCarloSearchCalculatorConfig
+) -> bool:
+    """Return whether cached energy metadata uses the active search model."""
+    return all(
+        (
+            metadata.get("backend") == mc_cfg.backend,
+            metadata.get("model") == mc_cfg.model,
+            str(metadata.get("task", "")) == mc_cfg.task,
+        )
+    )
+
+
+def _search_parent_reference_row(
+    parent: dict[str, Path | str],
+    relaxed_parent: Structure,
+    composition_fields: dict[str, Any],
+    cfg: _base.VacancyConfig,
+    mc_cfg: MonteCarloSearchCalculatorConfig,
+    calculator: Any,
+    search_fp: str,
+) -> dict[str, Any]:
+    """Return a cached/backfilled zero-vacancy search-energy database row.
+
+    The parent single point is deliberately independent of the expensive MC
+    archive.  A completed legacy search can therefore be reopened, given only
+    this missing calculation, and have its database rebuilt without repeating
+    any vacancy enumeration or defective-structure energies.
+    """
+    vacancy_root = Path(parent["candidate_dir"]) / _base.VACANCY_STAGE_DIR
+    reference_dir = vacancy_root / "parent_reference"
+    reference_dir.mkdir(parents=True, exist_ok=True)
+    reference_poscar = reference_dir / "POSCAR"
+    Poscar(relaxed_parent).write_file(reference_poscar)
+
+    cache_path = reference_dir / "mc_search_single_point.json"
+    cache = _base._load_json(cache_path)
+    energy: float | None = None
+    energy_source = "calculated"
+
+    if (
+        cfg.resume
+        and cache.get("search_fingerprint") == search_fp
+        and _calculator_identity_matches(cache, mc_cfg)
+        and cache.get("energy_sp_total_eV") is not None
+    ):
+        energy = float(cache["energy_sp_total_eV"])
+        energy_source = "mc_parent_reference_cache"
+        log.info(
+            "REUSE MC parent reference %s: compatible Stage-1 cache",
+            parent["parent_id"],
+        )
+
+    # The selected parent is exactly its 02_relax/POSCAR when no supercell is
+    # requested.  Reuse that energy only when its calculator identity matches
+    # the Stage-1 calculator; otherwise a new single point is required.
+    if energy is None and cfg.resume and cfg.supercell == (1, 1, 1):
+        source_meta_path = Path(parent["candidate_dir"]) / "02_relax" / "meta.json"
+        source_meta = _base._load_json(source_meta_path)
+        source_energy = source_meta.get(
+            "energy_relaxed_total_eV", source_meta.get("energy_relaxed_eV")
+        )
+        if _calculator_identity_matches(source_meta, mc_cfg) and source_energy is not None:
+            energy = float(source_energy)
+            energy_source = str(source_meta_path)
+            log.info(
+                "REUSE MC parent reference %s: %s",
+                parent["parent_id"],
+                source_meta_path,
+            )
+
+    if energy is None:
+        log.info(
+            "CALCULATE missing MC parent reference %s with %s/%s",
+            parent["parent_id"],
+            mc_cfg.backend,
+            mc_cfg.model,
+        )
+        energy = float(structure_energy_with_calculator(relaxed_parent, calculator))
+
+    energy_columns = _base._energy_columns(energy, len(relaxed_parent), 0)
+    cache_metadata = {
+        "search_fingerprint": search_fp,
+        **energy_columns,
+        "backend": mc_cfg.backend,
+        "model": mc_cfg.model,
+        "task": mc_cfg.task,
+        "device": mc_cfg.device,
+        "energy_role": "monte_carlo_search_parent_single_point",
+        "energy_source": energy_source,
+    }
+    _base._write_json(cache_path, cache_metadata)
+
+    return {
+        "parent_id": str(parent["parent_id"]),
+        "parent_path": str(parent["candidate_dir"]),
+        "configuration_id": "parent_reference",
+        "vacancy_species": cfg.vacancy_species,
+        "n_vacancies": 0,
+        **composition_fields,
+        "vacancy_fraction": 0.0,
+        "vacancy_percent": 0.0,
+        "minimum_vacancy_distance_angstrom": None,
+        "generated_poscar_path": str(reference_poscar),
+        "search_method": "parent-reference",
+        "supercell": list(cfg.supercell),
+        "search_fingerprint": search_fp,
+        "mc_step": 0,
+        "mc_move": "parent_reference",
+        "mc_search_backend": mc_cfg.backend,
+        "mc_search_model": mc_cfg.model,
+        "mc_search_task": mc_cfg.task,
+        "mc_search_device": mc_cfg.device,
+        "mc_search_energy_sp_total_eV": energy_columns["energy_sp_total_eV"],
+        "mc_search_energy_sp_per_atom_eV": energy_columns[
+            "energy_sp_per_atom_eV"
+        ],
+        "mc_search_energy_sp_per_vacancy_eV": None,
+        "mc_search_energy_source": energy_source,
+        "relative_mc_search_energy_same_count_eV": 0.0,
+        "relative_mc_search_energy_same_count_meV": 0.0,
+        "rank_within_vacancy_count": 1,
+        "selected_for_finalization": False,
+    }
+
+
+def _merge_parent_reference(
+    rows: list[dict[str, Any]], parent_row: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Replace any old zero-vacancy row and preserve all MC archive rows."""
+    defective_rows = [
+        row
+        for row in rows
+        if not (
+            str(row.get("parent_id")) == str(parent_row["parent_id"])
+            and int(row.get("n_vacancies", -1)) == 0
+        )
+    ]
+    return [parent_row, *defective_rows]
+
+
 def _run_search_parent(
     parent: dict[str, Path | str],
     cfg: _base.VacancyConfig,
@@ -235,7 +387,23 @@ def _run_search_parent(
         and result_json.is_file()
     ):
         log.info("SKIP MC search %s: compatible search is complete", parent_id)
-        return json.loads(result_json.read_text(encoding="utf-8"))
+        existing_rows = json.loads(result_json.read_text(encoding="utf-8"))
+        parent_row = _search_parent_reference_row(
+            parent,
+            relaxed_parent,
+            composition_fields,
+            cfg,
+            mc_cfg,
+            calculator,
+            search_fp,
+        )
+        rows = _merge_parent_reference(existing_rows, parent_row)
+        _base._write_json(result_json, rows)
+        _base._write_csv(vacancy_root / "mc_search_results.csv", rows)
+        prior["n_result_rows"] = len(rows)
+        prior["parent_reference_included"] = True
+        _base._write_json(vacancy_root / "mc_search_meta.json", prior)
+        return rows
 
     count_rows = [
         {
@@ -251,7 +419,16 @@ def _run_search_parent(
     )
     _base._write_csv(vacancy_root / "vacancy_counts.csv", count_rows)
 
-    rows: list[dict[str, Any]] = []
+    parent_row = _search_parent_reference_row(
+        parent,
+        relaxed_parent,
+        composition_fields,
+        cfg,
+        mc_cfg,
+        calculator,
+        search_fp,
+    )
+    rows: list[dict[str, Any]] = [parent_row]
     for n_vacancies in counts:
         log.info("MC search %s n=%d", parent_id, n_vacancies)
         group_dir = vacancy_root / f"V_{cfg.vacancy_species}_{n_vacancies:02d}"
@@ -419,6 +596,7 @@ def _run_search_parent(
         ),
         "vacancy_range": count_meta,
         "supercell": list(cfg.supercell),
+        "parent_reference_included": True,
         "n_result_rows": len(rows),
     }
     _base._write_json(vacancy_root / "mc_search_meta.json", metadata)
@@ -476,11 +654,275 @@ def run_vacancy_mc_search(
     return output
 
 
+
+def _canonical_composition(label: str) -> tuple[tuple[str, float], ...] | None:
+    """Match element/count pairs independent of order and 2.5 / 2p5 syntax."""
+    entries = re.findall(r"([A-Z][a-z]?)_?(\d+(?:[p.]\d+)?)", label)
+    if not entries:
+        return None
+    return tuple(sorted((el, float(value.replace("p", "."))) for el, value in entries))
+
+
+def _parent_included(parent: dict[str, Any], selectors: list[str]) -> bool:
+    if not selectors:
+        return True
+    composition = str(parent["composition"])
+    candidate = str(parent["candidate"])
+    for raw_selector in selectors:
+        selector = str(raw_selector).strip()
+        if not selector:
+            continue
+        requested_composition, sep, requested_candidate = selector.partition("/")
+        if sep and requested_candidate != candidate:
+            continue
+        if requested_composition == composition:
+            return True
+        if (
+            _canonical_composition(requested_composition) is not None
+            and _canonical_composition(requested_composition)
+            == _canonical_composition(composition)
+        ):
+            return True
+    return False
+
+
+def _discover_finalize_parents(
+    section: dict[str, Any], config_root: Path, cfg: _base.VacancyConfig
+) -> list[dict[str, Any]]:
+    """Locate completed GRACE archives, then map each to its original parent."""
+    source_root = cfg.parent_directory if cfg.parent_source == "directory" else cfg.outdir
+    assert source_root is not None
+    selectors = section.get("parent_include") or []
+    if not isinstance(selectors, list) or any(not isinstance(x, str) for x in selectors):
+        raise ValueError("[vacancies].parent_include must be a list of strings")
+    picked = str(section.get("parent_pick", "all")).strip().lower()
+    if picked not in {"all", "lowest_energy"}:
+        raise ValueError("[vacancies].parent_pick must be 'all' or 'lowest_energy'")
+
+    configured_output = str(section.get("output_directory", "")).strip()
+    if configured_output:
+        output_root = Path(configured_output).expanduser()
+        if not output_root.is_absolute():
+            output_root = config_root / output_root
+    else:
+        output_root = source_root
+    output_root = output_root.resolve()
+    if not output_root.is_dir():
+        raise FileNotFoundError(f"GRACE output directory does not exist: {output_root}")
+
+    parents: list[dict[str, Any]] = []
+    for meta_path in sorted(
+        output_root.glob("*/candidate_*/05_vacancies/mc_search_meta.json")
+    ):
+        candidate_dir = meta_path.parent.parent
+        composition = candidate_dir.parent.name
+        candidate = candidate_dir.name
+        parent = {
+            "parent_id": f"{composition}/{candidate}",
+            "composition": composition,
+            "candidate": candidate,
+            "candidate_dir": candidate_dir,
+            "source_candidate_dir": source_root / composition / candidate,
+            "symmetry_path": source_root / composition / candidate / "01_scan" / "POSCAR",
+            "relaxed_path": source_root / composition / candidate / "02_relax" / "POSCAR",
+        }
+        if not _parent_included(parent, selectors):
+            continue
+        for key in ("symmetry_path", "relaxed_path"):
+            if not Path(parent[key]).is_file():
+                raise FileNotFoundError(
+                    f"GRACE checkpoint {parent['parent_id']} lacks transferred "
+                    f"original parent file: {parent[key]}"
+                )
+        parents.append(parent)
+
+    if not parents:
+        raise FileNotFoundError(
+            f"No matching completed GRACE archives in {output_root}. "
+            "Check [vacancies].parent_include and output_directory."
+        )
+
+    if picked == "lowest_energy":
+        lowest: dict[str, tuple[float, dict[str, Any]]] = {}
+        for parent in parents:
+            source_meta = Path(parent["source_candidate_dir"]) / "02_relax" / "meta.json"
+            meta = _base._load_json(source_meta)
+            energy = meta.get("energy_relaxed_eV", meta.get("energy_relaxed_total_eV"))
+            try:
+                energy_value = float(energy)
+            except (TypeError, ValueError) as exc:
+                raise ValueError(
+                    f"Missing relaxed parent energy for lowest-energy selection: {source_meta}"
+                ) from exc
+            if not math.isfinite(energy_value):
+                raise ValueError(f"Non-finite relaxed parent energy: {source_meta}")
+            comp = str(parent["composition"])
+            if comp not in lowest or (energy_value, str(parent["candidate"])) < (
+                lowest[comp][0],
+                str(lowest[comp][1]["candidate"]),
+            ):
+                lowest[comp] = (energy_value, parent)
+        parents = [lowest[key][1] for key in sorted(lowest)]
+    return parents
+
+
+def _relocated_legacy_fingerprint(
+    parent: dict[str, Any],
+    cfg: _base.VacancyConfig,
+    mc_cfg: MonteCarloSearchCalculatorConfig,
+    explicit_counts: tuple[int, ...] | None,
+    config_root: Path,
+    counts: list[int],
+) -> str | None:
+    """Reproduce the old absolute-path fingerprint without changing the archive.
+
+    The archived source_parent_path supplies the original parent directory;
+    the original [structure].outdir is inferred from the unchanged relative
+    config value. Actual file hashes are read from the transferred parents.
+    """
+    first_selection: Path | None = None
+    archive = Path(parent["candidate_dir"]) / _base.VACANCY_STAGE_DIR
+    for count in counts:
+        selection = archive / f"V_{cfg.vacancy_species}_{count:02d}" / "selected_candidates.txt"
+        if selection.is_file():
+            candidate_ids = [x.strip() for x in selection.read_text().splitlines() if x.strip()]
+            if candidate_ids:
+                first_selection = selection.parent / candidate_ids[0] / "00_generate" / "meta.json"
+                break
+    if first_selection is None:
+        return None
+    generation = _base._load_json(first_selection)
+    recorded_path = str(generation.get("source_parent_path", "")).strip()
+    if not recorded_path:
+        return None
+    old_relaxed = Path(recorded_path)
+    if not old_relaxed.is_absolute():
+        return None
+    expected_suffix = Path(str(parent["parent_id"])) / "02_relax" / "POSCAR"
+    if tuple(old_relaxed.parts[-len(expected_suffix.parts):]) != expected_suffix.parts:
+        raise ValueError(
+            f"Archived source_parent_path does not match parent ID: {recorded_path}"
+        )
+
+    old_parent_root = old_relaxed.parents[3]
+    try:
+        relative_outdir = cfg.outdir.relative_to(config_root.resolve())
+    except ValueError:
+        return None
+    old_config_root = old_parent_root.parent
+    old_cfg = replace(
+        cfg,
+        parent_directory=old_parent_root if cfg.parent_source == "directory" else None,
+        outdir=old_config_root / relative_outdir,
+    )
+    old_scan = old_relaxed.parents[1] / "01_scan" / "POSCAR"
+    return _search_fingerprint(
+        old_cfg,
+        mc_cfg,
+        explicit_counts,
+        Path(parent["symmetry_path"]),
+        Path(parent["relaxed_path"]),
+        source_identity_paths=(old_scan, old_relaxed),
+    )
+
+
+def _verify_selected_archive(
+    parent: dict[str, Any],
+    cfg: _base.VacancyConfig,
+    counts: list[int],
+    fingerprint: str,
+    *,
+    relaxed_parent: Structure | None = None,
+) -> None:
+    """Audit all selected GRACE records and sample derived structures.
+
+    No candidate is silently trusted on filename alone. Per-candidate metadata
+    and raw GRACE energy must agree with the saved MC fingerprint. To keep
+    preflight practical for thousands of 960-atom POSCARs, structural ancestry
+    (lattice, species totals) is checked for the first and last selected
+    candidate of each vacancy count.
+    """
+    archive = Path(parent["candidate_dir"]) / _base.VACANCY_STAGE_DIR
+    original_suffix = Path(str(parent["parent_id"])) / "02_relax" / "POSCAR"
+    original_chemistry = (
+        Counter(site.species_string for site in relaxed_parent)
+        if relaxed_parent is not None else None
+    )
+    for count in counts:
+        selection = archive / f"V_{cfg.vacancy_species}_{count:02d}" / "selected_candidates.txt"
+        if not selection.is_file():
+            raise FileNotFoundError(f"Missing completed GRACE selection: {selection}")
+        selected = [line.strip() for line in selection.read_text().splitlines() if line.strip()]
+        if not selected or len(selected) != len(set(selected)):
+            raise ValueError(f"Missing or duplicate selected GRACE configurations: {selection}")
+
+        for index, candidate in enumerate(selected):
+            config_root = selection.parent / candidate
+            meta_path = config_root / "00_generate" / "meta.json"
+            poscar = meta_path.with_name("POSCAR")
+            scan_path = config_root / "01_scan" / "meta.json"
+            metadata = _base._load_json(meta_path)
+            scan_meta = _base._load_json(scan_path)
+            source_text = str(metadata.get("source_parent_path", ""))
+            recorded_source = Path(source_text)
+            source_matches = (
+                bool(source_text)
+                and tuple(recorded_source.parts[-len(original_suffix.parts):])
+                == original_suffix.parts
+            )
+            scan_energy = scan_meta.get("energy_sp_total_eV")
+            try:
+                energy_valid = math.isfinite(float(scan_energy))
+                count_valid = int(metadata.get("n_vacancies", -1)) == count
+            except (TypeError, ValueError):
+                energy_valid = False
+                count_valid = False
+            if not (
+                metadata.get("parent_id") == parent["parent_id"]
+                and metadata.get("search_fingerprint") == fingerprint
+                and metadata.get("configuration_id") == candidate
+                and count_valid
+                and metadata.get("supercell") == list(cfg.supercell)
+                and source_matches
+                and scan_meta.get("search_fingerprint") == fingerprint
+                and scan_meta.get("backend") == "grace"
+                and energy_valid
+                and poscar.is_file()
+            ):
+                raise ValueError(
+                    f"Inconsistent or incomplete GRACE candidate {candidate}: "
+                    f"{meta_path}, {scan_path}"
+                )
+
+            if original_chemistry is not None and index in {0, len(selected) - 1}:
+                structure = Structure.from_file(str(poscar))
+                chemistry = Counter(site.species_string for site in structure)
+                expected = original_chemistry.copy()
+                expected[cfg.vacancy_species] -= count
+                if expected[cfg.vacancy_species] < 0:
+                    raise ValueError(f"Invalid vacancy count {count}: {selection}")
+                if (
+                    chemistry != +expected
+                    or not np.allclose(
+                        structure.lattice.matrix,
+                        relaxed_parent.lattice.matrix,
+                        atol=1e-5, rtol=1e-7,
+                    )
+                ):
+                    raise ValueError(
+                        f"GRACE candidate has incompatible composition or lattice: {poscar}"
+                    )
+
+
+
 def _load_search_context(
     parent: dict[str, Path | str],
     cfg: _base.VacancyConfig,
     mc_cfg: MonteCarloSearchCalculatorConfig,
     explicit_counts: tuple[int, ...] | None,
+    *,
+    config_root: Path,
+    allow_legacy_fingerprint_mismatch: bool = False,
 ) -> tuple[Structure, str, list[int], dict[str, Any], dict[str, int]]:
     _, relaxed_parent, _ = _expanded_parent(parent, cfg)
     composition_fields, dopant_counts = _composition_fields(parent, relaxed_parent, cfg)
@@ -498,12 +940,19 @@ def _load_search_context(
             f"MC search is not complete for {parent['parent_id']}; "
             "run dopingflow vacancies-mc-search first"
         )
-    if search_meta.get("search_fingerprint") != search_fp:
+    if search_meta.get("parent_id") != parent["parent_id"]:
+        raise ValueError(f"GRACE checkpoint parent mismatch for {parent['parent_id']}")
+    if search_meta.get("mc_search_calculator") != asdict(mc_cfg):
         raise ValueError(
-            f"MC search fingerprint mismatch for {parent['parent_id']}; "
-            "the search settings or parent structure changed. Rerun "
-            "dopingflow vacancies-mc-search."
+            f"GRACE model/settings mismatch for {parent['parent_id']}; "
+            "restore the original mc_* values before finalization."
         )
+    if search_meta.get("supercell") != list(cfg.supercell):
+        raise ValueError(f"GRACE supercell mismatch for {parent['parent_id']}")
+    if search_meta.get("explicit_vacancy_counts") != (
+        list(explicit_counts) if explicit_counts is not None else None
+    ):
+        raise ValueError(f"GRACE explicit vacancy counts differ for {parent['parent_id']}")
     counts = [
         int(value)
         for value in search_meta.get("vacancy_range", {}).get("explicit_counts", [])
@@ -511,6 +960,43 @@ def _load_search_context(
     if not counts:
         count_data = _base._load_json(vacancy_root / "vacancy_counts.json")
         counts = [int(item["n_vacancies"]) for item in count_data.get("counts", [])]
+
+    saved_fingerprint = search_meta.get("search_fingerprint")
+    if saved_fingerprint != search_fp:
+        reconstructed = _relocated_legacy_fingerprint(
+            parent, cfg, mc_cfg, explicit_counts, config_root, counts
+        )
+        if reconstructed != saved_fingerprint:
+            if not allow_legacy_fingerprint_mismatch:
+                raise ValueError(
+                    f"Cannot reproduce historical GRACE fingerprint for {parent['parent_id']}. "
+                    "The currently available search configuration is different from "
+                    "the one used for the archive. To opt into an independent "
+                    "archive consistency audit (not full historical reproducibility), "
+                    "set [vacancies].allow_legacy_archive_fingerprint_mismatch=true "
+                    "and rerun --check-only. No archived metadata has been modified."
+                )
+            parent["legacy_fingerprint_status"] = "audited_not_reproduced"
+            log.warning(
+                "LEGACY GRACE %s: historical fingerprint cannot be reproduced. "
+                "Auditing archived selections, source references, GRACE energies, "
+                "and representative structure compositions instead. "
+                "Historical MC parameters are NOT independently proven.",
+                parent["parent_id"],
+            )
+        else:
+            parent["legacy_fingerprint_status"] = "reproduced_original_path"
+            log.info(
+                "VERIFIED relocated GRACE checkpoint %s (original path fingerprint retained)",
+                parent["parent_id"],
+            )
+        search_fp = saved_fingerprint
+    else:
+        parent["legacy_fingerprint_status"] = "exact"
+
+    _verify_selected_archive(
+        parent, cfg, counts, search_fp, relaxed_parent=relaxed_parent
+    )
     return relaxed_parent, search_fp, counts, composition_fields, dopant_counts
 
 
@@ -520,6 +1006,9 @@ def _run_finalize_parent(
     mc_cfg: MonteCarloSearchCalculatorConfig,
     explicit_counts: tuple[int, ...] | None,
     calculator: Any,
+    *,
+    config_root: Path,
+    allow_legacy_fingerprint_mismatch: bool = False,
 ) -> list[dict[str, Any]]:
     parent_id = str(parent["parent_id"])
     (
@@ -528,7 +1017,10 @@ def _run_finalize_parent(
         counts,
         composition_fields,
         dopant_counts,
-    ) = _load_search_context(parent, cfg, mc_cfg, explicit_counts)
+    ) = _load_search_context(
+        parent, cfg, mc_cfg, explicit_counts, config_root=config_root,
+        allow_legacy_fingerprint_mismatch=allow_legacy_fingerprint_mismatch,
+    )
     final_fp = _final_fingerprint(cfg, search_fp)
     vacancy_root = Path(parent["candidate_dir"]) / _base.VACANCY_STAGE_DIR
 
@@ -545,8 +1037,16 @@ def _run_finalize_parent(
 
     rows: list[dict[str, Any]] = []
     if cfg.include_parent_reference:
+        # The archive lives under output_directory, but the original
+        # parent relaxation metadata belongs to parent_directory.
+        # _parent_reference reads candidate_dir/02_relax/meta.json while
+        # writing its outputs beneath vacancy_root.
+        source_parent = dict(parent)
+        source_parent["candidate_dir"] = Path(
+            parent.get("source_candidate_dir", parent["candidate_dir"])
+        )
         parent_ref = _base._parent_reference(
-            parent, relaxed_parent, vacancy_root, cfg, calculator, final_fp
+            source_parent, relaxed_parent, vacancy_root, cfg, calculator, final_fp
         )
         parent_row = {
             "parent_id": parent_id,
@@ -748,6 +1248,9 @@ def _run_finalize_parent(
         "status": "complete",
         "stage": "finalize",
         "parent_id": parent_id,
+        "grace_archive_fingerprint_validation": parent.get(
+            "legacy_fingerprint_status", "unknown"
+        ),
         "search_fingerprint": search_fp,
         "configuration_fingerprint": final_fp,
         "mc_search_calculator": asdict(mc_cfg),
@@ -768,6 +1271,62 @@ def _run_finalize_parent(
     return rows
 
 
+def _validate_finalize_metadata_jsonable(
+    cfg: _base.VacancyConfig, mc_cfg: MonteCarloSearchCalculatorConfig
+) -> None:
+    """Catch invalid finalization metadata *before* expensive GPU evaluations."""
+    try:
+        json.dumps(
+            {
+                "mc_search_calculator": asdict(mc_cfg),
+                "resolved_config": _base._jsonable_config(cfg),
+            },
+            sort_keys=True,
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            "MACE finalization metadata cannot be serialized to JSON. "
+            "Fix this before requesting a GPU allocation."
+        ) from exc
+
+
+def validate_vacancy_finalize(
+    raw: dict[str, Any], root: Path
+) -> list[str]:
+    """Validate all archived GRACE selections without building a GPU calculator."""
+    cfg = _base.parse_vacancy_config(raw, root)
+    if cfg.search_method != "monte-carlo":
+        raise ValueError(
+            "vacancies-finalize requires [vacancies].search_method='monte-carlo'"
+        )
+    section = raw.get("vacancies") or {}
+    explicit_counts = parse_explicit_vacancy_counts(section)
+    mc_cfg = parse_monte_carlo_search_calculator(section, cfg)
+    _validate_finalize_metadata_jsonable(cfg, mc_cfg)
+    parents = _discover_finalize_parents(section, root, cfg)
+    allow_legacy = section.get("allow_legacy_archive_fingerprint_mismatch", False)
+    if not isinstance(allow_legacy, bool):
+        raise ValueError(
+            "[vacancies].allow_legacy_archive_fingerprint_mismatch must be true or false"
+        )
+    for parent in parents:
+        _load_search_context(
+            parent, cfg, mc_cfg, explicit_counts, config_root=root,
+            allow_legacy_fingerprint_mismatch=allow_legacy,
+        )
+        log.info(
+            "GRACE archive %s: validation=%s",
+            parent["parent_id"],
+            parent.get("legacy_fingerprint_status", "unknown"),
+        )
+    return [str(parent["parent_id"]) for parent in parents]
+
+
+def validate_vacancy_finalize_from_toml(config_path: Path) -> list[str]:
+    raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    return validate_vacancy_finalize(raw, config_path.resolve().parent)
+
+
 def run_vacancy_finalize(
     raw: dict[str, Any], root: Path, *, config_path: Path | None = None
 ) -> Path:
@@ -780,6 +1339,22 @@ def run_vacancy_finalize(
     section = raw.get("vacancies") or {}
     explicit_counts = parse_explicit_vacancy_counts(section)
     mc_cfg = parse_monte_carlo_search_calculator(section, cfg)
+    _validate_finalize_metadata_jsonable(cfg, mc_cfg)
+
+    parents = _discover_finalize_parents(section, root, cfg)
+    allow_legacy = section.get("allow_legacy_archive_fingerprint_mismatch", False)
+    if not isinstance(allow_legacy, bool):
+        raise ValueError(
+            "[vacancies].allow_legacy_archive_fingerprint_mismatch must be true or false"
+        )
+
+    # No GPU/model allocation until every selected archive passes validation.
+    for parent in parents:
+        _load_search_context(
+            parent, cfg, mc_cfg, explicit_counts, config_root=root,
+            allow_legacy_fingerprint_mismatch=allow_legacy,
+        )
+    log.info("Validated %d completed GRACE checkpoints for MACE finalization", len(parents))
 
     check_backend_dependency(cfg.backend, stage_name="Vacancies final calculator")
     prepare_backend_runtime(
@@ -793,9 +1368,15 @@ def run_vacancy_finalize(
         backend=cfg.backend, model=cfg.model, task=cfg.task, device=cfg.device
     )
 
-    parent_root = cfg.parent_directory if cfg.parent_source == "directory" else cfg.outdir
+    configured_output = str(section.get("output_directory", "")).strip()
+    if configured_output:
+        output_path = Path(configured_output).expanduser()
+        parent_root = (
+            output_path if output_path.is_absolute() else root / output_path
+        ).resolve()
+    else:
+        parent_root = cfg.parent_directory if cfg.parent_source == "directory" else cfg.outdir
     assert parent_root is not None
-    parents = _base.discover_selected_parents(parent_root)
     all_rows: list[dict[str, Any]] = []
     for index, parent in enumerate(parents, start=1):
         log.info(
@@ -805,7 +1386,10 @@ def run_vacancy_finalize(
             parent["parent_id"],
         )
         all_rows.extend(
-            _run_finalize_parent(parent, cfg, mc_cfg, explicit_counts, calculator)
+            _run_finalize_parent(
+                parent, cfg, mc_cfg, explicit_counts, calculator, config_root=root,
+                allow_legacy_fingerprint_mismatch=allow_legacy,
+            )
         )
 
     csv_path = parent_root / "vacancies_database.csv"
@@ -854,4 +1438,6 @@ __all__ = [
     "run_vacancy_mc_search_from_toml",
     "run_vacancy_finalize",
     "run_vacancy_finalize_from_toml",
+    "validate_vacancy_finalize",
+    "validate_vacancy_finalize_from_toml",
 ]
