@@ -26,6 +26,7 @@ from dopingflow.surface_pourbaix_thermo import (
 )
 from dopingflow.gpaw_xc import xc_input
 from surface_calculator import screening_inputs
+from mixture_controls import mixture_controls
 from view_structure import show_structure, structure_viewer_controls
 
 st.set_page_config(page_title="Surface Pourbaix", layout="wide")
@@ -70,22 +71,6 @@ def _ints(text: str) -> list[int]:
 
 def _floats(text: str) -> list[float]:
     return list(dict.fromkeys(float(x.strip()) for x in text.split(",") if x.strip()))
-
-
-def _mixed_coverage_text(value: Any) -> str:
-    pairs = value or [[25, 25], [25, 75], [50, 50], [75, 25]]
-    return ", ".join(f"{float(pair[0]):g}:{float(pair[1]):g}" for pair in pairs)
-
-
-def _mixed_coverages(text: str) -> list[list[float]]:
-    pairs: list[list[float]] = []
-    for raw in text.split(","):
-        item = raw.strip()
-        if not item:
-            continue
-        left, right = item.split(":", 1)
-        pairs.append([float(left.strip()), float(right.strip())])
-    return pairs
 
 
 def _valid_text(value: Any) -> str:
@@ -559,598 +544,516 @@ def _run(args: list[str]) -> int:
     return code
 
 
-with st.expander("Configuration & run controls", expanded=True):
-    enabled = st.checkbox("Enable surface-Pourbaix stage", value=bool(saved.get("enabled", False)))
+with st.container():
+    enabled = st.checkbox("Enable surface-Pourbaix stage", value=bool(saved.get("enabled", True)))
 
-    st.subheader("Input surfaces")
-    c1, c2, c3, c4 = st.columns(4)
-    source_modes = [
-        "surface",
-        "segregation",
-        "auto",
-        "final-selected",
-        "refine-summary",
-        "screen-selected",
-        "screen-summary",
-    ]
-    source_labels = {
-        "surface": "Surface stage — best available (default)",
-        "segregation": "Surface segregation output",
-        "auto": "Auto — direct surface first, segregation fallback",
-        "final-selected": "Surface stage — final selected",
-        "refine-summary": "Surface stage — all refined",
-        "screen-selected": "Surface stage — screened shortlist",
-        "screen-summary": "Surface stage — all screened/generated",
-    }
-    saved_mode = str(saved.get("source_mode", "surface"))
-    source_mode = c1.selectbox(
-        "Surface source",
-        source_modes,
-        index=source_modes.index(saved_mode) if saved_mode in source_modes else 0,
-        format_func=lambda mode: source_labels[mode],
-        help=(
-            "Surface segregation is optional. The default reads the best available "
-            "table produced directly by the surface stage."
-        ),
-    )
-    source_summary = c2.text_input(
-        "Explicit source CSV (optional)", value=str(saved.get("source_summary", ""))
-    ).strip()
-    max_surfaces = c3.number_input(
-        "Maximum surfaces", min_value=1, value=int(saved.get("max_surfaces", 10)), step=1
-    )
-    outdir = c4.text_input(
-        "Results directory",
-        value=str(saved.get("outdir", "10_surface_pourbaix")),
-        help=(
-            "Relative to Project root. The GUI reads existing Surface Pourbaix "
-            "results here and writes new run results here."
-        ),
-    ).strip()
-
-    slab_files = [line.strip() for line in st.text_area(
-        "Prepared slab files (optional, one path per line)",
-        value="\n".join(saved.get("slab_files", [])),
-        help="When supplied, these files provide the input slabs directly.",
-    ).splitlines() if line.strip()]
-    selector_text = st.text_input(
-        "Surface selectors (optional, comma-separated exact IDs or globs)",
-        value=_csv(saved.get("surface_include", [])),
-        help="Leave empty for all surfaces in the chosen source table.",
-    )
-    requested_selectors = _items(selector_text)
-
-    # First discover all surfaces from the selected source so users can pick
-    # exact generated/refined surfaces without having to know their IDs.
-    available_preview = pd.DataFrame()
-    try:
-        available_cfg = dict(cfg)
-        available_section = dict(saved)
-        available_section.update(
-            enabled=True,
-            source_mode=source_mode,
-            source_summary=source_summary, slab_files=slab_files,
-            outdir=outdir, surface_include=[],
-            max_surfaces=10000,
+    setup = st.tabs(["1 · Surfaces", "2 · Adsorbates and mixtures", "3 · Placement and sampling",
+                     "4 · Electrochemistry", "5 · Calculators"])
+    with setup[0]:
+        st.subheader("Input surfaces")
+        c1, c2, c3, c4 = st.columns(4)
+        source_modes = [
+            "surface",
+            "segregation",
+            "auto",
+            "final-selected",
+            "refine-summary",
+            "screen-selected",
+            "screen-summary",
+        ]
+        source_labels = {
+            "surface": "Surface stage — best available (default)",
+            "segregation": "Surface segregation output",
+            "auto": "Auto — direct surface first, segregation fallback",
+            "final-selected": "Surface stage — final selected",
+            "refine-summary": "Surface stage — all refined",
+            "screen-selected": "Surface stage — screened shortlist",
+            "screen-summary": "Surface stage — all screened/generated",
+        }
+        saved_mode = str(saved.get("source_mode", "surface"))
+        source_mode = c1.selectbox(
+            "Surface source",
+            source_modes,
+            index=source_modes.index(saved_mode) if saved_mode in source_modes else 0,
+            format_func=lambda mode: source_labels[mode],
+            help=(
+                "Surface segregation is optional. The default reads the best available "
+                "table produced directly by the surface stage."
+            ),
         )
-        available_cfg["surface_pourbaix"] = available_section
-        available_preview = preview_surface_pourbaix_targets(available_cfg, project_root)
-    except Exception:
-        pass
-
-    exact_surface_ids = (
-        list(dict.fromkeys(available_preview["surface_id"].astype(str)))
-        if not available_preview.empty and "surface_id" in available_preview.columns
-        else []
-    )
-    exact_defaults = [value for value in requested_selectors if value in exact_surface_ids]
-    picked_surfaces = st.multiselect(
-        "Pick exact surfaces (optional)",
-        exact_surface_ids,
-        default=exact_defaults,
-        help=(
-            "This list is populated directly from the selected surface-stage or "
-            "segregation table. If you select entries here, they override the text selectors above."
-        ),
-    )
-    effective_surface_include = picked_surfaces or requested_selectors
-
-    preview_cfg = dict(cfg)
-    preview_section = dict(saved)
-    preview_section.update(
-        enabled=True, source_mode=source_mode, source_summary=source_summary, slab_files=slab_files,
-        outdir=outdir, surface_include=effective_surface_include, max_surfaces=int(max_surfaces),
-    )
-    preview_cfg["surface_pourbaix"] = preview_section
-    try:
-        preview = preview_surface_pourbaix_targets(preview_cfg, project_root)
-        st.caption(
-            f"Selected source table: {preview.attrs.get('source_summary', '')} "
-            f"({len(preview)} surface(s) selected)"
+        source_summary = c2.text_input(
+            "Explicit source CSV (optional)", value=str(saved.get("source_summary", ""))
+        ).strip()
+        max_surfaces = c3.number_input(
+            "Maximum surfaces", min_value=1, value=int(saved.get("max_surfaces", 10)), step=1
         )
-        st.dataframe(preview, width="stretch", hide_index=True)
-    except Exception as exc:
-        st.warning(str(exc))
+        outdir = c4.text_input(
+            "Results directory",
+            value=str(saved.get("outdir", "10_surface_pourbaix")),
+            help=(
+                "Relative to Project root. The GUI reads existing Surface Pourbaix "
+                "results here and writes new run results here."
+            ),
+        ).strip()
 
-    st.subheader("Surface states and adsorbate coverage")
-    family_labels = {
-        "protonated": "H on lattice oxygen",
-        "O": "Adsorbed O", "OH": "Adsorbed OH", "H2O": "Adsorbed H₂O",
-        "H": "Adsorbed H", "CO": "Adsorbed CO",
-        "mixed-O-OH": "O + OH on the same slab",
-        "mixed-H-CO": "H + CO on the same slab",
-    }
-    saved_families = saved.get("state_families", ["protonated", "O", "OH", "H2O", "mixed-O-OH"])
-    families = ["clean", *st.multiselect(
-        "Surface states to compare", list(family_labels),
-        default=[family for family in saved_families if family in family_labels],
-        format_func=family_labels.get,
-        help="The clean slab is always included as the reference.",
-    )]
+        slab_files = [line.strip() for line in st.text_area(
+            "Prepared slab files (optional, one path per line)",
+            value="\n".join(saved.get("slab_files", [])),
+            help="When supplied, these files provide the input slabs directly.",
+        ).splitlines() if line.strip()]
+        selector_text = st.text_input(
+            "Surface selectors (optional, comma-separated exact IDs or globs)",
+            value=_csv(saved.get("surface_include", [])),
+            help="Leave empty for all surfaces in the chosen source table.",
+        )
+        requested_selectors = _items(selector_text)
 
-    st.markdown("**Prepared molecules**")
-    molecules = saved.get("adsorbates", {})
-    if molecules:
-        st.dataframe([dict(species=k, geometry=v.get("xyz") or v.get("smiles") or v.get("molecule"),
-                           counts=str(v.get("counts","percentage mode")),anchors=str(v.get("anchors",v.get("anchor_index",0))))
-                      for k,v in molecules.items()],hide_index=True)
-    else:
-        st.caption("Use Automatic Adsorption to find and rank molecular binding geometries. For a molecular-only search leave built-in families unselected.")
-    with st.expander("Advanced molecular settings and raw TOML"):
-        adsorbate_text = st.text_area("Adsorbate tables", value=toml.dumps(saved.get("adsorbates", {})),
-                                      height=320)
+        # First discover all surfaces from the selected source so users can pick
+        # exact generated/refined surfaces without having to know their IDs.
+        available_preview = pd.DataFrame()
         try:
-            adsorbates = toml.loads(adsorbate_text)
-            advanced = {k:v for k,v in adsorbates.items() if isinstance(v,dict) and "counts" in v}
-            if advanced:
-                first_spec = next(iter(advanced.values()))
-                seed = st.number_input("Coverage sampling seed", min_value=0,
-                                       value=int(first_spec.get("coverage_seed",first_spec.get("seed",42))))
-                parents = st.number_input("Additional parent combinations per composition", min_value=0, value=int(next(iter(advanced.values())).get("parent_trials",4)))
-                total = 1
-                for name, spec in advanced.items():
-                    spec["coverage_seed"] = int(seed)
-                    spec["parent_trials"] = int(parents)
-                    total *= len(set(spec["counts"])) + 1
-                st.info(f"{total-1} nonempty compositions per slab before geometry filtering.")
-        except ValueError as exc:
-            st.error(f"Invalid adsorbate TOML: {exc}")
-            st.stop()
-    automatic = {k:v for k,v in adsorbates.items() if v.get("motif_dir") or v.get("automatic")}
-    if automatic:
-        st.subheader("Coverage and coadsorption")
-        st.caption("Choose counts for each species. Each can also be absent, so the search includes individual species and mixtures. Run Automatic Adsorption on the same slabs and face for each automatic species first.")
-        combinations_count=1
-        for name,spec in automatic.items():
-            spec.setdefault("counts",[1])
-            a,b=st.columns(2)
-            counts=a.multiselect(f"{name} molecules per slab",sorted(set(range(1,51))|set(spec["counts"])),default=spec["counts"])
-            spec["counts"]=sorted(set(counts)|{1})
-            combinations_count*=1+len(spec["counts"])
-            choices=["Neutral molecule","Other neutral SMILES","Water and CHE only"]
-            idx=2 if spec.get("reference_copies",1)==0 else (1 if "smiles" in spec.get("reference",{}) else 0)
-            reference=b.selectbox(f"{name} reservoir",choices,index=idx)
-            if reference==choices[1]:
-                spec["reference"]={"smiles":st.text_input(f"{name} reference SMILES",spec.get("reference",{}).get("smiles","O=CO"))}
-            elif idx==1:
-                spec.pop("reference",None)
-            spec["reference_copies"]=0 if reference==choices[2] else 1
-            if spec["reference_copies"]:
-                spec["activity"]=a.number_input(f"{name} reference activity",value=float(spec.get("activity",1.)),format="%.8g")
-                spec["free_energy_correction_eV"]=b.number_input(f"{name} reference correction (eV)",value=float(spec.get("free_energy_correction_eV",0.)))
-        st.info(f"{combinations_count-1} automatic-species compositions before filtering. One molecule is always included for parent selection. Check reference consistency across species.")
-    st.markdown("**Slab faces and exposed atoms**")
-    s1, s2, s3, s4 = st.columns(4)
-    side_options = ["dopant-nearest", "top", "bottom", "both"]
-    side_labels = {
-        "dopant-nearest": "Near dopants — automatic (recommended)",
-        "top": "Top",
-        "bottom": "Bottom",
-        "both": "Both",
-    }
-    saved_side = str(saved.get("placement_side", "dopant-nearest")).replace("_", "-")
-    if saved_side not in side_options:
-        saved_side = "dopant-nearest"
-    placement_side = s1.selectbox(
-        "Adsorbate placement side",
-        side_options,
-        index=side_options.index(saved_side),
-        format_func=lambda value: side_labels[value],
-        help=(
-            "Selects the slab face for built-in O*/OH*/H2O* states and user-defined "
-            "adsorbates. H/CO states use this placement side too. Automatic mode "
-            "chooses the side closest to the selected dopant species."
-        ),
-    )
+            available_cfg = dict(cfg)
+            available_section = dict(saved)
+            available_section.update(
+                enabled=True,
+                source_mode=source_mode,
+                source_summary=source_summary, slab_files=slab_files,
+                outdir=outdir, surface_include=[],
+                max_surfaces=10000,
+            )
+            available_cfg["surface_pourbaix"] = available_section
+            available_preview = preview_surface_pourbaix_targets(available_cfg, project_root)
+        except Exception:
+            pass
 
-    protonation_options = [
-        "both",
-        "same-as-adsorbates",
-        "dopant-nearest",
-        "top",
-        "bottom",
-    ]
-    protonation_labels = {
-        "both": "Both slab sides (recommended)",
-        "same-as-adsorbates": "Same face as adsorbates",
-        "dopant-nearest": "Near dopants — automatic",
-        "top": "Top only",
-        "bottom": "Bottom only",
-    }
-    saved_protonation_side = (
-        str(saved.get("protonation_side", "both")).replace("_", "-")
-    )
-    if saved_protonation_side not in protonation_options:
-        saved_protonation_side = "both"
-    protonation_side = s2.selectbox(
-        "Lattice-O protonation side",
-        protonation_options,
-        disabled="protonated" not in families,
-        index=protonation_options.index(saved_protonation_side),
-        format_func=lambda value: protonation_labels[value],
-        help=(
-            "This is independent from adsorbate placement. With 'both', the "
-            "coverage denominator contains every eligible exposed O atom on both "
-            "slab faces; therefore 100% protonation means every eligible O on both "
-            "faces receives one H."
-        ),
-    )
+        exact_surface_ids = (
+            list(dict.fromkeys(available_preview["surface_id"].astype(str)))
+            if not available_preview.empty and "surface_id" in available_preview.columns
+            else []
+        )
+        exact_defaults = [value for value in requested_selectors if value in exact_surface_ids]
+        picked_surfaces = st.multiselect(
+            "Pick exact surfaces (optional)",
+            exact_surface_ids,
+            default=exact_defaults,
+            help=(
+                "This list is populated directly from the selected surface-stage or "
+                "segregation table. If you select entries here, they override the text selectors above."
+            ),
+        )
+        effective_surface_include = picked_surfaces or requested_selectors
 
-    site_mode_options = ["outermost-layer", "window"]
-    site_mode_labels = {
-        "outermost-layer": "Outermost atomic layer (recommended)",
-        "window": "All atoms in height window (legacy)",
-    }
-    saved_site_mode = str(
-        saved.get("surface_site_selection", "outermost-layer")
-    ).replace("_", "-")
-    if saved_site_mode not in site_mode_options:
-        saved_site_mode = "outermost-layer"
-    surface_site_selection = s3.selectbox(
-        "Surface-site detection",
-        site_mode_options,
-        index=site_mode_options.index(saved_site_mode),
-        format_func=lambda value: site_mode_labels[value],
-        help=(
-            "The recommended mode identifies the outer surface layer/group from "
-            "normal-direction layer spacing. The legacy window mode can include "
-            "subsurface atoms on corrugated oxide facets."
-        ),
-    )
+        preview_cfg = dict(cfg)
+        preview_section = dict(saved)
+        preview_section.update(
+            enabled=True, source_mode=source_mode, source_summary=source_summary, slab_files=slab_files,
+            outdir=outdir, surface_include=effective_surface_include, max_surfaces=int(max_surfaces),
+        )
+        preview_cfg["surface_pourbaix"] = preview_section
+        try:
+            preview = preview_surface_pourbaix_targets(preview_cfg, project_root)
+            st.caption(
+                f"Selected source table: {preview.attrs.get('source_summary', '')} "
+                f"({len(preview)} surface(s) selected)"
+            )
+            st.dataframe(preview, width="stretch", hide_index=True)
+        except Exception as exc:
+            st.warning(str(exc))
 
-    surface_window = s4.number_input(
-        "Safety depth window (Å)",
-        min_value=0.1,
-        value=float(saved.get("surface_window_A", 2.0)),
-        step=0.1,
-        help=(
-            "Maximum normal depth considered during site detection. In "
-            "outermost-layer mode, a layer-boundary test is applied inside this "
-            "window rather than treating every atom in the window as exposed."
-        ),
-    )
-    st.caption(
-        "**Coverage always uses all detected exposed sites.** The former "
-        "`max_surface_oxygen_sites` / `max_surface_cation_sites` caps are ignored. "
-        "Use **Outermost atomic layer** to avoid counting the next crystallographic "
-        "O/cation layer as a surface site."
-    )
+    with setup[1]:
+        adsorbates, mixture_settings = mixture_controls(saved)
+        saved_families = saved.get("state_families", ["clean"])
+        legacy = [k for k in saved_families if k != "clean"]
+        families = ["clean"]
+        if st.checkbox("Include protonation of lattice oxygen", value="protonated" in legacy):
+            families.append("protonated")
+        old = [k for k in legacy if k != "protonated"]
+        if old:
+            st.warning("Existing percentage families run separately from mixtures. Select the corresponding species above to mix them and deselect duplicated families below.")
+            families.extend(st.multiselect("Keep separate legacy families", old, default=old))
+    with setup[2]:
+        st.markdown("**Slab faces and exposed atoms**")
+        s1, s2, s3, s4 = st.columns(4)
+        side_options = ["dopant-nearest", "top", "bottom", "both"]
+        side_labels = {
+            "dopant-nearest": "Near dopants — automatic (recommended)",
+            "top": "Top",
+            "bottom": "Bottom",
+            "both": "Both",
+        }
+        saved_side = str(saved.get("placement_side", "dopant-nearest")).replace("_", "-")
+        if saved_side not in side_options:
+            saved_side = "dopant-nearest"
+        placement_side = s1.selectbox(
+            "Adsorbate placement side",
+            side_options,
+            index=side_options.index(saved_side),
+            format_func=lambda value: side_labels[value],
+            help=(
+                "Selects the slab face for built-in O*/OH*/H2O* states and user-defined "
+                "adsorbates. Automatic mode "
+                "chooses the side closest to the selected dopant species."
+            ),
+        )
 
-    inferred_side_targets = (
-        saved.get("side_target_species")
-        or surface_cfg.get("dopant_species")
-        or []
-    )
-    side_target_text = st.text_input(
-        "Dopant species for automatic side selection",
-        value=_csv(inferred_side_targets),
-        disabled=(
-            placement_side != "dopant-nearest"
-            and protonation_side != "dopant-nearest"
-        ),
-        help=(
-            "Example: Sb, In. Leave blank to infer all non-host cations from each "
-            "actual surface. The nearest depth is calculated per species, then "
-            "averaged so one dopant type does not dominate simply by atom count."
-        ),
-    )
-    side_target_species = _items(side_target_text)
-    if placement_side == "dopant-nearest" or protonation_side == "dopant-nearest":
+        protonation_options = [
+            "both",
+            "same-as-adsorbates",
+            "dopant-nearest",
+            "top",
+            "bottom",
+        ]
+        protonation_labels = {
+            "both": "Both slab sides (recommended)",
+            "same-as-adsorbates": "Same face as adsorbates",
+            "dopant-nearest": "Near dopants — automatic",
+            "top": "Top only",
+            "bottom": "Bottom only",
+        }
+        saved_protonation_side = (
+            str(saved.get("protonation_side", "both")).replace("_", "-")
+        )
+        if saved_protonation_side not in protonation_options:
+            saved_protonation_side = "both"
+        protonation_side = s2.selectbox(
+            "Lattice-O protonation side",
+            protonation_options,
+            disabled="protonated" not in families,
+            index=protonation_options.index(saved_protonation_side),
+            format_func=lambda value: protonation_labels[value],
+            help=(
+                "This is independent from adsorbate placement. With 'both', the "
+                "coverage denominator contains every eligible exposed O atom on both "
+                "slab faces; therefore 100% protonation means every eligible O on both "
+                "faces receives one H."
+            ),
+        )
+
+        site_mode_options = ["outermost-layer", "window"]
+        site_mode_labels = {
+            "outermost-layer": "Outermost atomic layer (recommended)",
+            "window": "All atoms in height window (legacy)",
+        }
+        saved_site_mode = str(
+            saved.get("surface_site_selection", "outermost-layer")
+        ).replace("_", "-")
+        if saved_site_mode not in site_mode_options:
+            saved_site_mode = "outermost-layer"
+        surface_site_selection = s3.selectbox(
+            "Surface-site detection",
+            site_mode_options,
+            index=site_mode_options.index(saved_site_mode),
+            format_func=lambda value: site_mode_labels[value],
+            help=(
+                "The recommended mode identifies the outer surface layer/group from "
+                "normal-direction layer spacing. The legacy window mode can include "
+                "subsurface atoms on corrugated oxide facets."
+            ),
+        )
+
+        surface_window = s4.number_input(
+            "Safety depth window (Å)",
+            min_value=0.1,
+            value=float(saved.get("surface_window_A", 2.0)),
+            step=0.1,
+            help=(
+                "Maximum normal depth considered during site detection. In "
+                "outermost-layer mode, a layer-boundary test is applied inside this "
+                "window rather than treating every atom in the window as exposed."
+            ),
+        )
         st.caption(
-            "If top and bottom are equally close within the tie tolerance, both sides "
-            "are sampled rather than choosing one arbitrarily."
+            "**Coverage always uses all detected exposed sites.** The former "
+            "`max_surface_oxygen_sites` / `max_surface_cation_sites` caps are ignored. "
+            "Use **Outermost atomic layer** to avoid counting the next crystallographic "
+            "O/cation layer as a surface site."
         )
 
-    if set(families)-{"clean"}:
-        st.markdown("**Coverage grid (% of all eligible sites on the chosen side(s))**")
-    coverage_settings = {}
-    metal_settings = {}
-    if set(families) & {"H", "CO", "mixed-H-CO"}:
-        for family, key in (("H", "h_coverages_pct"), ("CO", "co_coverages_pct")):
-            if family not in families:
-                continue
-            metal_settings[key] = _floats(st.text_input(f"{family} coverage (%)",
-                value=_csv(saved.get(key, [25, 50, 75, 100]))))
-        if "mixed-H-CO" in families:
-            metal_settings["mixed_h_co_coverages_pct"] = _mixed_coverages(st.text_input(
-                "Mixed H*:CO* coverage pairs (%)", value=_mixed_coverage_text(
-                    saved.get("mixed_h_co_coverages_pct", [[25, 25], [50, 50]]))))
-        st.markdown("**H and CO adsorption geometry**")
-        metal_settings["metal_site_types"] = st.multiselect("Metal adsorption sites",
-            ["ontop", "bridge", "hollow"], default=saved.get("metal_site_types", ["ontop", "bridge", "hollow"]))
-        if set(families) & {"CO", "mixed-H-CO"}:
-            metal_settings["co_binding_modes"] = st.multiselect(
-                "CO starting geometries", ["C-down", "O-down", "side-on"],
-                default=saved.get("co_binding_modes", ["C-down"]),
-                help="Side-on places the molecular midpoint over the site and tries four in-plane directions. Site symmetry is applied before orientation sampling, so equivalent directions can both be relaxed.")
-            metal_settings["co_orientation_limit"] = st.number_input(
-                "Maximum orientation starts per site arrangement", 1,
-                value=int(saved.get("co_orientation_limit", 9)))
-            metal_settings["co_activity"] = st.number_input("CO activity (relative to standard state)",
-                value=float(saved.get("co_activity", 1.0)), format="%.6g")
-            metal_settings["co_free_energy_correction_eV"] = st.number_input("CO standard-state correction (eV)",
-                value=float(saved.get("co_free_energy_correction_eV", 0.0)))
-    for family, label, key, default in (
-        ("protonated", "Protonated lattice O", "proton_coverages_pct", [25, 50, 75, 100]),
-        ("O", "O*", "o_coverages_pct", [25, 50, 75, 100]),
-        ("OH", "OH*", "oh_coverages_pct", [25, 50, 75, 100]),
-        ("H2O", "H2O*", "h2o_coverages_pct", [25, 50, 100]),
-    ):
-        if family in families:
-            coverage_settings[key] = _floats(st.text_input(
-                f"{label} coverage (%)", value=_csv(saved.get(key, default))
-            ))
-    if "mixed-O-OH" in families:
-        coverage_settings["mixed_coverages_pct"] = _mixed_coverages(st.text_input(
-            "Mixed O*:OH* coverage pairs (%)", value=_mixed_coverage_text(saved.get("mixed_coverages_pct"))
-        ))
-    st.caption(
-        "Coverage is converted to the nearest realizable integer occupation for each "
-        "surface. If the requested coverage lies exactly halfway between two integer "
-        "counts (for example 25% of 10 sites), both realizations are kept: 20% and 30%. "
-        "You may include 0%; it is treated as the already-present clean surface and "
-        "does not create a duplicate state."
-    )
-
-    st.markdown("**Arrangement sampling**")
-    q1, q2 = st.columns(2)
-    max_arrangements = q1.number_input(
-        "Max symmetry-distinct configurations / coverage",
-        min_value=1,
-        value=int(saved.get("max_arrangements_per_stoichiometry", 8)),
-        step=1,
-        help=(
-            "Symmetry-equivalent patterns are removed first. If more configurations "
-            "remain, a geometry/dopant-proximity diversity selection is applied."
-        ),
-    )
-    symmetry_reduce = q2.checkbox(
-        "Remove symmetry-equivalent arrangements",
-        value=bool(saved.get("symmetry_reduce", True)),
-        help=(
-            "Symmetry is determined from the actual doped/vacancy slab, not the "
-            "undoped parent crystal."
-        ),
-    )
-
-    with st.expander("Advanced site/symmetry controls"):
-        a1, a2, a3, a4, a5 = st.columns(5)
-        surface_layer_gap = a1.number_input(
-            "Layer-separation threshold (Å)",
-            min_value=0.05,
-            value=float(saved.get("surface_layer_gap_A", 0.75)),
-            step=0.05,
-            disabled=surface_site_selection != "outermost-layer",
+        inferred_side_targets = (
+            saved.get("side_target_species")
+            or surface_cfg.get("dopant_species")
+            or []
+        )
+        side_target_text = st.text_input(
+            "Dopant species for automatic side selection",
+            value=_csv(inferred_side_targets),
+            disabled=(
+                placement_side != "dopant-nearest"
+                and protonation_side != "dopant-nearest"
+            ),
             help=(
-                "Within the safety depth window, the largest normal-direction gap "
-                "must exceed this threshold to define the boundary between the "
-                "exposed layer/group and deeper atoms."
+                "Example: Sb, In. Leave blank to infer all non-host cations from each "
+                "actual surface. The nearest depth is calculated per species, then "
+                "averaged so one dopant type does not dominate simply by atom count."
             ),
         )
-        symmetry_symprec = a2.number_input(
-            "Symmetry tolerance (Å)",
-            min_value=0.001,
-            value=float(saved.get("symmetry_symprec_A", 0.10)),
-            step=0.01,
-        )
-        symmetry_mapping_tol = a3.number_input(
-            "Site mapping tolerance (Å)",
-            min_value=0.001,
-            value=float(saved.get("symmetry_mapping_tolerance_A", 0.25)),
-            step=0.01,
-        )
-        side_tie_tol = a4.number_input(
-            "Dopant-side tie tolerance (Å)",
-            min_value=0.0,
-            value=float(saved.get("dopant_side_tie_tolerance_A", 0.25)),
-            step=0.05,
-        )
-        max_raw_configs = a5.number_input(
-            "Max raw patterns / coverage",
-            min_value=100,
-            value=int(saved.get("max_raw_configurations_per_stoichiometry", 100000)),
-            step=1000,
-        )
+        side_target_species = _items(side_target_text)
+        if placement_side == "dopant-nearest" or protonation_side == "dopant-nearest":
+            st.caption(
+                "If top and bottom are equally close within the tie tolerance, both sides "
+                "are sampled rather than choosing one arbitrarily."
+            )
 
-    with st.expander("Post-relaxation chemistry validation", expanded=False):
-        st.caption(
-            "The final relaxed geometry, not the generated starting label, determines "
-            "whether a state enters the Pourbaix diagram. Detached O2/H2O and fragmented "
-            "states are excluded by default; adsorbed reconstructions can be reclassified."
-        )
-        v1, v2, v3 = st.columns(3)
-        validate_relaxed = v1.checkbox(
-            "Validate relaxed surface chemistry",
-            value=bool(saved.get("postprocess_validate_relaxed_states", True)),
-        )
-        exclude_desorbed = v2.checkbox(
-            "Exclude desorbed states",
-            value=bool(saved.get("postprocess_exclude_desorbed", True)),
-            disabled=not validate_relaxed,
-        )
-        exclude_fragmented = v3.checkbox(
-            "Exclude fragmented states",
-            value=bool(saved.get("postprocess_exclude_fragmented", True)),
-            disabled=not validate_relaxed,
-        )
-        allow_reclassified = st.checkbox(
-            "Allow adsorbed reconstructed/reclassified states in Pourbaix competition",
-            value=bool(saved.get("postprocess_allow_reclassified", True)),
-            disabled=not validate_relaxed,
+        coverage_settings = {}
+        if "protonated" in families:
+            coverage_settings["proton_coverages_pct"] = _floats(st.text_input(
+                "Protonated lattice oxygen (%)", value=_csv(saved.get("proton_coverages_pct", [25,50,75,100]))))
+            st.caption("Lattice protonation is evaluated separately from molecular mixtures.")
+        st.markdown("**Arrangement sampling**")
+        q1, q2 = st.columns(2)
+        max_arrangements = q1.number_input(
+            "Independent starts per composition",
+            min_value=1,
+            value=int(saved.get("max_arrangements_per_stoichiometry", 8)),
+            step=1,
             help=(
-                "For example, if 2OH* relaxes to O* + H2O* while everything remains "
-                "surface-bound, the final chemistry is relabeled and can still compete."
+                "Molecules use a diverse sample of placements. For lattice states, symmetry equivalents are removed. If more configurations "
+                "remain, a geometry/dopant-proximity diversity selection is applied."
             ),
         )
-        vc1, vc2, vc3, vc4 = st.columns(4)
-        oh_bond_cutoff = vc1.number_input(
-            "O-H bond cutoff (Å)",
-            min_value=0.5,
-            value=float(saved.get("postprocess_oh_bond_cutoff_A", 1.25)),
-            step=0.05,
-        )
-        oo_bond_cutoff = vc2.number_input(
-            "O-O molecular cutoff (Å)",
-            min_value=0.8,
-            value=float(saved.get("postprocess_oo_bond_cutoff_A", 1.75)),
-            step=0.05,
+        symmetry_reduce = q2.checkbox(
+            "Reduce symmetry for lattice and legacy arrangements",
+            value=bool(saved.get("symmetry_reduce", True)),
             help=(
-                "Used only as a structural O-O-like flag; it does not assign "
-                "O2/superoxo/peroxo electronic character."
+                "Symmetry is determined from the actual doped/vacancy slab, not the "
+                "undoped parent crystal."
             ),
         )
-        attachment_cutoff = vc3.number_input(
-            "Surface O-cation attachment cutoff (Å)",
-            min_value=1.0,
-            value=float(
-                saved.get("postprocess_surface_attachment_cutoff_A", 2.80)
-            ),
-            step=0.05,
-        )
-        hh_bond_cutoff = vc4.number_input(
-            "H-H molecular cutoff (Å)",
-            min_value=0.4,
-            value=float(saved.get("postprocess_hh_bond_cutoff_A", 0.90)),
-            step=0.05,
-        )
 
-    st.subheader("Electrochemical grid")
-    p1, p2, p3, p4 = st.columns(4)
-    ph_min = p1.number_input("pH minimum", value=float(saved.get("pH_min", -1.0)), step=0.1)
-    ph_max = p2.number_input("pH maximum", value=float(saved.get("pH_max", 3.0)), step=0.1)
-    ph_step = p3.number_input(
-        "pH step", min_value=0.01, value=float(saved.get("pH_step", 0.1)), step=0.05
-    )
-    potential_scale = p4.selectbox(
-        "Potential scale", ["SHE", "RHE"],
-        index=0 if str(saved.get("potential_scale", "SHE")).upper() == "SHE" else 1,
-    )
-    u1, u2, u3, u4 = st.columns(4)
-    u_min = u1.number_input(
-        "Potential minimum (V)", value=float(saved.get("potential_min_V", 0.0)), step=0.1
-    )
-    u_max = u2.number_input(
-        "Potential maximum (V)", value=float(saved.get("potential_max_V", 2.0)), step=0.1
-    )
-    u_step = u3.number_input(
-        "Potential step (V)", min_value=0.01,
-        value=float(saved.get("potential_step_V", 0.05)), step=0.01,
-    )
-    temperature = u4.number_input(
-        "Temperature (K)", min_value=1.0,
-        value=float(saved.get("temperature_K", 298.15)), step=1.0,
-    )
-    if potential_scale == "RHE":
-        st.info(
-            "At fixed RHE potential, ideal CHE H+/e− terms are pH-independent. "
-            "Use SHE for the conventional pH-sloped Pourbaix representation."
-        )
-
-    st.subheader("ML screening")
-    st.caption("Shared with Automatic Adsorption. Saving here updates the calculator for future searches.")
-    screen = screening_inputs(cfg, "surface_pourbaix", project_root)
-
-    with st.expander("Parallel surface execution", expanded=False):
-        pcol1, pcol2 = st.columns(2)
-        parallel_surfaces = pcol1.checkbox(
-            "Run selected surfaces in parallel",
-            value=bool(saved.get("parallel_surfaces", False)),
-            help=(
-                "Parallelism is applied at the surface level: each worker owns one "
-                "surface, creates its own ML calculator, evaluates that surface's "
-                "states, and writes only to that surface directory."
-            ),
-        )
-        surface_workers = int(
-            pcol2.number_input(
-                "Surface workers",
-                min_value=1,
-                value=int(saved.get("surface_workers", 2)),
-                step=1,
-                disabled=not parallel_surfaces,
+        with st.expander("Advanced site/symmetry controls"):
+            a1, a2, a3, a4, a5 = st.columns(5)
+            surface_layer_gap = a1.number_input(
+                "Layer-separation threshold (Å)",
+                min_value=0.05,
+                value=float(saved.get("surface_layer_gap_A", 0.75)),
+                step=0.05,
+                disabled=surface_site_selection != "outermost-layer",
                 help=(
-                    "Maximum number of different surfaces evaluated simultaneously. "
-                    "The effective number is also limited by the number of selected surfaces."
+                    "Within the safety depth window, the largest normal-direction gap "
+                    "must exceed this threshold to define the boundary between the "
+                    "exposed layer/group and deeper atoms."
                 ),
             )
-        )
-        if parallel_surfaces and screen["device"] == "cuda":
-            st.warning(
-                "A single CUDA device is intentionally limited to one effective "
-                "surface worker to avoid loading several ML models into the same GPU. "
-                "CPU mode supports true multi-surface process parallelism."
+            symmetry_symprec = a2.number_input(
+                "Symmetry tolerance (Å)",
+                min_value=0.001,
+                value=float(saved.get("symmetry_symprec_A", 0.10)),
+                step=0.01,
             )
-        elif parallel_surfaces:
-            tf_threads = int(saved_screen.get("tf_threads", 1))
-            omp_threads = int(saved_screen.get("omp_threads", 1))
-            per_worker_threads = max(tf_threads, omp_threads, 1)
-            st.caption(
-                f"CPU mode: up to {surface_workers} independent surface workers. "
-                f"Current per-worker thread setting is about {per_worker_threads}; "
-                "avoid requesting more worker × thread capacity than your physical cores."
+            symmetry_mapping_tol = a3.number_input(
+                "Site mapping tolerance (Å)",
+                min_value=0.001,
+                value=float(saved.get("symmetry_mapping_tolerance_A", 0.25)),
+                step=0.01,
             )
-        st.caption(
-            "H2/H2O reference energies are calculated once before workers start. "
-            "Existing compatible state checkpoints are still reused independently "
-            "inside each surface worker."
-        )
+            side_tie_tol = a4.number_input(
+                "Dopant-side tie tolerance (Å)",
+                min_value=0.0,
+                value=float(saved.get("dopant_side_tie_tolerance_A", 0.25)),
+                step=0.05,
+            )
+            max_raw_configs = a5.number_input(
+                "Max raw patterns / coverage",
+                min_value=1,
+                value=int(saved.get("max_raw_configurations_per_stoichiometry", 1000)),
+                step=1000,
+            )
 
-    with st.expander("Optional DFT refinement"):
-        dft_enabled = st.checkbox(
-            "Refine competitive surface states with GPAW",
-            value=bool(saved_dft.get("enabled", False)),
-        )
-        dft_xc = xc_input(st, saved_dft.get("xc", "PBE"), key="surface_pourbaix_dft_xc")
-        d1, d2, d3, d4 = st.columns(4)
-        dft_execute = d1.checkbox(
-            "Execute missing GPAW calculations", value=bool(saved_dft.get("execute", False))
-        )
-        dft_ecut = d2.number_input(
-            "PW cutoff (eV)", min_value=100.0,
-            value=float(saved_dft.get("ecut_eV", 500.0)), step=50.0,
-        )
-        dft_kpts = d3.text_input(
-            "k-points", value="x".join(str(x) for x in saved_dft.get("kpts", [3, 3, 1]))
-        )
-        dft_window = d4.number_input(
-            "ML candidate window (eV)", min_value=0.0,
-            value=float(saved_dft.get("candidate_window_eV", 0.30)), step=0.05,
-        )
-        dft_cap = st.number_input(
-            "Max DFT states / surface", min_value=1,
-            value=int(saved_dft.get("max_states_per_surface", 20)), step=1,
-        )
-        if parallel_surfaces and dft_enabled and dft_execute:
-            st.info(
-                "Because GPAW execution is enabled, Surface Pourbaix will use one "
-                "effective surface worker to avoid nested multiprocessing/MPI "
-                "oversubscription. Cached/non-executing DFT lookups do not impose "
-                "this restriction."
+        with st.expander("Post-relaxation chemistry validation", expanded=False):
+            st.caption(
+                "The final relaxed geometry, not the generated starting label, determines "
+                "whether a state enters the Pourbaix diagram. Detached O2/H2O and fragmented "
+                "states are excluded by default; adsorbed reconstructions can be reclassified."
             )
+            v1, v2, v3 = st.columns(3)
+            validate_relaxed = v1.checkbox(
+                "Validate relaxed surface chemistry",
+                value=bool(saved.get("postprocess_validate_relaxed_states", True)),
+            )
+            exclude_desorbed = v2.checkbox(
+                "Exclude desorbed states",
+                value=bool(saved.get("postprocess_exclude_desorbed", True)),
+                disabled=not validate_relaxed,
+            )
+            exclude_fragmented = v3.checkbox(
+                "Exclude fragmented states",
+                value=bool(saved.get("postprocess_exclude_fragmented", True)),
+                disabled=not validate_relaxed,
+            )
+            allow_reclassified = st.checkbox(
+                "Allow adsorbed reconstructed/reclassified states in Pourbaix competition",
+                value=bool(saved.get("postprocess_allow_reclassified", True)),
+                disabled=not validate_relaxed,
+                help=(
+                    "For example, if 2OH* relaxes to O* + H2O* while everything remains "
+                    "surface-bound, the final chemistry is relabeled and can still compete."
+                ),
+            )
+            vc1, vc2, vc3, vc4 = st.columns(4)
+            oh_bond_cutoff = vc1.number_input(
+                "O-H bond cutoff (Å)",
+                min_value=0.5,
+                value=float(saved.get("postprocess_oh_bond_cutoff_A", 1.25)),
+                step=0.05,
+            )
+            oo_bond_cutoff = vc2.number_input(
+                "O-O molecular cutoff (Å)",
+                min_value=0.8,
+                value=float(saved.get("postprocess_oo_bond_cutoff_A", 1.75)),
+                step=0.05,
+                help=(
+                    "Used only as a structural O-O-like flag; it does not assign "
+                    "O2/superoxo/peroxo electronic character."
+                ),
+            )
+            attachment_cutoff = vc3.number_input(
+                "Surface O-cation attachment cutoff (Å)",
+                min_value=1.0,
+                value=float(
+                    saved.get("postprocess_surface_attachment_cutoff_A", 2.80)
+                ),
+                step=0.05,
+            )
+            hh_bond_cutoff = vc4.number_input(
+                "H-H molecular cutoff (Å)",
+                min_value=0.4,
+                value=float(saved.get("postprocess_hh_bond_cutoff_A", 0.90)),
+                step=0.05,
+            )
+
+    with setup[3]:
+        with st.expander("Hydrogen and water references"):
+            st.caption("Use corrections consistent with the chosen temperature, model and standard state. Manual energies override calculated ML values.")
+            for kind, label in (("h2", "H₂"), ("h2o", "H₂O")):
+                a, b = st.columns(2)
+                correction = f"{kind}_free_energy_correction_eV"
+                manual = f"manual_{kind}_energy_eV"
+                mixture_settings[correction] = a.number_input(f"{label} correction (eV)",
+                    value=float(saved.get(correction, 0.0)), format="%.6f")
+                mixture_settings[manual] = b.text_input(f"{label} manual ML energy (eV, optional)",
+                    str(saved.get(manual, ""))).strip()
+            mixture_settings["reference_box_A"] = st.number_input("Isolated reference box (Å)",
+                min_value=1., value=float(saved.get("reference_box_A", 15.)))
+            mixture_settings["reference_relax"] = st.checkbox("Relax isolated ML references",
+                value=bool(saved.get("reference_relax", True)))
+        st.subheader("Electrochemical grid")
+        p1, p2, p3, p4 = st.columns(4)
+        ph_min = p1.number_input("pH minimum", value=float(saved.get("pH_min", -1.0)), step=0.1)
+        ph_max = p2.number_input("pH maximum", value=float(saved.get("pH_max", 3.0)), step=0.1)
+        ph_step = p3.number_input(
+            "pH step", min_value=0.01, value=float(saved.get("pH_step", 0.1)), step=0.05
+        )
+        potential_scale = p4.selectbox(
+            "Potential scale", ["SHE", "RHE"],
+            index=0 if str(saved.get("potential_scale", "SHE")).upper() == "SHE" else 1,
+        )
+        u1, u2, u3, u4 = st.columns(4)
+        u_min = u1.number_input(
+            "Potential minimum (V)", value=float(saved.get("potential_min_V", 0.0)), step=0.1
+        )
+        u_max = u2.number_input(
+            "Potential maximum (V)", value=float(saved.get("potential_max_V", 2.0)), step=0.1
+        )
+        u_step = u3.number_input(
+            "Potential step (V)", min_value=0.01,
+            value=float(saved.get("potential_step_V", 0.05)), step=0.01,
+        )
+        temperature = u4.number_input(
+            "Temperature (K)", min_value=1.0,
+            value=float(saved.get("temperature_K", 298.15)), step=1.0,
+        )
+        if potential_scale == "RHE":
+            st.info(
+                "At fixed RHE potential, ideal CHE H+/e− terms are pH-independent. "
+                "Use SHE for the conventional pH-sloped Pourbaix representation."
+            )
+
+    with setup[4]:
+        st.subheader("ML screening")
+        st.caption("Shared with Automatic Adsorption. Saving here updates the calculator for future searches.")
+        screen = screening_inputs(cfg, "surface_pourbaix", project_root)
+
+        with st.expander("Parallel surface execution", expanded=False):
+            pcol1, pcol2 = st.columns(2)
+            parallel_surfaces = pcol1.checkbox(
+                "Run selected surfaces in parallel",
+                value=bool(saved.get("parallel_surfaces", False)),
+                help=(
+                    "Parallelism is applied at the surface level: each worker owns one "
+                    "surface, creates its own ML calculator, evaluates that surface's "
+                    "states, and writes only to that surface directory."
+                ),
+            )
+            surface_workers = int(
+                pcol2.number_input(
+                    "Surface workers",
+                    min_value=1,
+                    value=int(saved.get("surface_workers", 2)),
+                    step=1,
+                    disabled=not parallel_surfaces,
+                    help=(
+                        "Maximum number of different surfaces evaluated simultaneously. "
+                        "The effective number is also limited by the number of selected surfaces."
+                    ),
+                )
+            )
+            if parallel_surfaces and screen["device"] == "cuda":
+                st.warning(
+                    "A single CUDA device is intentionally limited to one effective "
+                    "surface worker to avoid loading several ML models into the same GPU. "
+                    "CPU mode supports true multi-surface process parallelism."
+                )
+            elif parallel_surfaces:
+                tf_threads = int(saved_screen.get("tf_threads", 1))
+                omp_threads = int(saved_screen.get("omp_threads", 1))
+                per_worker_threads = max(tf_threads, omp_threads, 1)
+                st.caption(
+                    f"CPU mode: up to {surface_workers} independent surface workers. "
+                    f"Current per-worker thread setting is about {per_worker_threads}; "
+                    "avoid requesting more worker × thread capacity than your physical cores."
+                )
+            st.caption(
+                "H2/H2O reference energies are calculated once before workers start. "
+                "Existing compatible state checkpoints are still reused independently "
+                "inside each surface worker."
+            )
+
+        with st.expander("Optional DFT refinement"):
+            dft_enabled = st.checkbox(
+                "Refine competitive surface states with GPAW",
+                value=bool(saved_dft.get("enabled", False)),
+            )
+            dft_xc = xc_input(st, saved_dft.get("xc", "PBE"), key="surface_pourbaix_dft_xc")
+            d1, d2, d3, d4 = st.columns(4)
+            dft_execute = d1.checkbox(
+                "Execute missing GPAW calculations", value=bool(saved_dft.get("execute", False))
+            )
+            dft_ecut = d2.number_input(
+                "PW cutoff (eV)", min_value=100.0,
+                value=float(saved_dft.get("ecut_eV", 500.0)), step=50.0,
+            )
+            dft_kpts = d3.text_input(
+                "k-points", value="x".join(str(x) for x in saved_dft.get("kpts", [3, 3, 1]))
+            )
+            dft_window = d4.number_input(
+                "ML candidate window (eV)", min_value=0.0,
+                value=float(saved_dft.get("candidate_window_eV", 0.30)), step=0.05,
+            )
+            dft_cap = st.number_input(
+                "Max DFT states / surface", min_value=1,
+                value=int(saved_dft.get("max_states_per_surface", 20)), step=1,
+            )
+            if parallel_surfaces and dft_enabled and dft_execute:
+                st.info(
+                    "Because GPAW execution is enabled, Surface Pourbaix will use one "
+                    "effective surface worker to avoid nested multiprocessing/MPI "
+                    "oversubscription. Cached/non-executing DFT lookups do not impose "
+                    "this restriction."
+                )
 
     section = dict(saved)
     section.update(coverage_settings)
-    section.update(metal_settings)
+    section.update(mixture_settings)
     section.update(
         enabled=enabled, source_mode=source_mode, source_summary=source_summary, slab_files=slab_files,
         outdir=outdir, surface_include=effective_surface_include, max_surfaces=int(max_surfaces),
@@ -1205,26 +1108,45 @@ with st.expander("Configuration & run controls", expanded=True):
     }
 
     b1, b2, b3 = st.columns(3)
-    if b1.button("Save settings", type="primary"):
+    save_only = b1.button("Save settings", type="primary")
+    preview_only = b2.button("Dry run", disabled=not enabled)
+    launch = b3.button("Run surface-Pourbaix", disabled=not enabled)
+    if save_only or preview_only or launch:
+        from dopingflow.surface_pourbaix_adsorbates import parse_adsorbates
+        try:
+            active = {k: v for k, v in adsorbates.items() if k not in mixture_settings["excluded_adsorbates"]}
+            parsed = parse_adsorbates(active, project_root)
+            if parsed and not any(v["pairs"] for v in parsed.values()) and families == ["clean"]:
+                st.info("All selected states exchange zero proton–electron pairs. This CHE map will be independent of potential and pH.")
+            for key in ("manual_h2_energy_eV", "manual_h2o_energy_eV"):
+                if section[key] and not np.isfinite(float(section[key])):
+                    raise ValueError("Manual reference energies must be finite.")
+        except Exception as exc:
+            st.error(f"Check the selected species and references before saving. {exc}")
+            st.stop()
         cfg["surface_pourbaix"] = pack_state_settings(section)
         with config_path.open("w", encoding="utf-8") as handle:
             toml.dump(cfg, handle)
         st.success(f"Saved {config_path}")
-    if b2.button("Dry run"):
-        cfg["surface_pourbaix"] = pack_state_settings(section)
-        with config_path.open("w", encoding="utf-8") as handle:
-            toml.dump(cfg, handle)
-        _run(["dopingflow", "surface-pourbaix", "-c", str(config_path), "--dry-run"])
-    if b3.button("Run surface-Pourbaix"):
-        cfg["surface_pourbaix"] = pack_state_settings(section)
-        with config_path.open("w", encoding="utf-8") as handle:
-            toml.dump(cfg, handle)
-        _run(["dopingflow", "surface-pourbaix", "-c", str(config_path)])
+        if preview_only or launch:
+            args = ["dopingflow", "surface-pourbaix", "-c", str(config_path)]
+            _run(args + (["--dry-run"] if preview_only else []))
 
 st.divider()
 st.subheader("Results")
 try:
     resolved = resolve_surface_pourbaix_output_dir(cfg, project_root)
+    for filename, title in (("mixture_preview.csv", "Dry placement counts before parent combinations"),
+                            ("mixture_results.csv", "Last completed ML search by composition")):
+        report = resolved / filename
+        if report.exists():
+            table = pd.read_csv(report)
+            if not table.empty:
+                metric = "eligible" if "eligible" in table else "planned"
+                gaps = table[metric].eq(0)
+                with st.expander(f"{title} · {gaps.sum()} missing", expanded=bool(gaps.any())):
+                    st.dataframe(table.sort_values(metric), hide_index=True)
+                    st.download_button("Download " + filename, report.read_bytes(), file_name=filename)
     grid_path = resolved / "pourbaix_grid.csv"
     state_summary_path = resolved / "surface_state_summary.csv"
     domains_path = resolved / "stable_surface_states.csv"

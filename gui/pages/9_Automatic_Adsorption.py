@@ -332,6 +332,7 @@ if preview or launch:
                 "counts",
                 "reference",
                 "reference_copies",
+                "reservoir_species",
                 "activity",
                 "free_energy_correction_eV",
             ) or k.startswith("reference_energy_eV_"):
@@ -354,7 +355,7 @@ if preview or launch:
         st.success(
             "Preview saved. Click Run automatic adsorption search before setting coverage."
             if preview
-            else "Search complete. Repeat for other species, then open Surface Pourbaix → Coverage and coadsorption."
+            else "Search complete. Repeat for other species, then open Surface Pourbaix → Adsorbates and mixtures."
         )
     except Exception as exc:
         st.error(str(exc))

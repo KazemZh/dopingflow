@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import gc
 import json
 import math
@@ -439,8 +440,8 @@ def _run_one_surface(
                     result.get("error", "ML relaxation failed")
                 ),
             }
-        if any(cfg["adsorbates"][k].get("motif_dir") for k in state.get("components",[])) and result.get("status")=="ok" and cfg["screen"]["relax"] and not result.get("converged"):
-            validation.update(pourbaix_eligible=False,state_status="unconverged",postprocess_reason="Automatic adsorption relaxation did not converge")
+        if state.get("adsorbate_name") and result.get("status") == "ok" and cfg["screen"]["relax"] and not result.get("converged"):
+            validation.update(pourbaix_eligible=False,state_status="unconverged",postprocess_reason="Molecular adsorption relaxation did not converge")
         record.setdefault("water_count", 0)
         record.update(validation)
         records.append(record)
@@ -585,7 +586,13 @@ def _payload_frame(
 def run_surface_pourbaix(
     raw: Mapping[str, Any], root: Path | str = Path("."), *, dry_run: bool = False
 ) -> Path | None:
-    cfg = parse_surface_pourbaix_config(raw, root)
+    from dopingflow.molecular_search import compositions, composition_label
+    # Retain inactive entries in the project for future adsorption searches.
+    section = dict(raw.get("surface_pourbaix", {}))
+    excluded = set(section.get("excluded_adsorbates", []))
+    section["adsorbates"] = {k: v for k, v in section.get("adsorbates", {}).items()
+                             if k not in excluded}
+    cfg = parse_surface_pourbaix_config(dict(raw, surface_pourbaix=section), root)
     if not bool(cfg["enabled"]):
         return None
     targets = discover_surface_pourbaix_targets(cfg)
@@ -595,11 +602,22 @@ def run_surface_pourbaix(
     outdir = Path(cfg["output_dir"])
     outdir.mkdir(parents=True, exist_ok=True)
     preview_rows = []
+    mixtures = []
+    specs = {k: v for k, v in cfg["adsorbates"].items() if "counts" in v}
+    if not 1 <= int(cfg.get("mixture_pool_factor", 3)) <= 50:
+        raise ValueError("mixture_pool_factor must be between 1 and 50")
     for target in targets:
         planned_states = enumerate_surface_states(
             Structure.from_file(target.structure_path), cfg
         )
         clean = planned_states[0] if planned_states else {}
+        planned_counts = Counter(state["family"] for state in planned_states)
+        for group in compositions(specs, cfg):
+            family = "ads:" + composition_label(group)
+            mixtures.append(dict(surface_id=target.surface_id, family=family,
+                counts=json.dumps(dict(Counter(group))), planned=planned_counts[family],
+                water=sum(specs[k]["water"] for k in group),
+                proton_electron_pairs=sum(specs[k]["pairs"] for k in group)))
         preview_rows.append(dict(
             surface_id=target.surface_id,
             target_id=target.target_id,
@@ -632,6 +650,8 @@ def run_surface_pourbaix(
         ))
     preview_path = outdir / "surface_pourbaix_preview.csv"
     pd.DataFrame(preview_rows).to_csv(preview_path, index=False)
+    pd.DataFrame(mixtures, columns=["surface_id", "family", "counts", "planned",
+        "water", "proton_electron_pairs"]).to_csv(outdir / "mixture_preview.csv", index=False)
     if dry_run:
         return preview_path
 
@@ -668,8 +688,11 @@ def run_surface_pourbaix(
     for level in (["ml", "dft"] if cfg["dft"]["enabled"] else ["ml"]):
         cfg["adsorbate_mu"][level] = {
             name: reference_mu(name, spec, cfg, reference_calculator, level)
-            for name, spec in cfg["adsorbates"].items()
+            for name, spec in cfg["adsorbates"].items() if not spec.get("reservoir_species")
         }
+        for name, spec in cfg["adsorbates"].items():
+            if spec.get("reservoir_species"):
+                cfg["adsorbate_mu"][level][name] = cfg["adsorbate_mu"][level][spec["reservoir_species"]]
 
     potentials = value_grid(
         cfg["potential_min_V"],
@@ -791,6 +814,18 @@ def run_surface_pourbaix(
         )
         leaching.extend(list(payload["leaching_rows"]))
 
+    evaluated, eligible, combined = Counter(), Counter(), Counter()
+    for row in all_states:
+        key = (row["surface_id"], row["family"])
+        evaluated[key] += 1
+        eligible[key] += int(bool(row.get("pourbaix_eligible")))
+        combined[key] += int(bool(row.get("parents_json")))
+    for item in mixtures:
+        key = (item["surface_id"], item["family"])
+        item.update(evaluated=evaluated[key], from_parents=combined[key], eligible=eligible[key])
+    pd.DataFrame(mixtures, columns=["surface_id", "family", "counts", "planned",
+        "water", "proton_electron_pairs", "evaluated", "from_parents", "eligible"]
+        ).to_csv(outdir / "mixture_results.csv", index=False)
     states_path = outdir / "surface_state_summary.csv"
     grid_path = outdir / "pourbaix_grid.csv"
     domains_path = outdir / "stable_surface_states.csv"

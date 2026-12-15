@@ -439,12 +439,29 @@ Search controls
 * The raw trial cap limits attempts per composition. The arrangement cap
   limits distinct accepted starting coordinates. Check missing compositions.
   There is no symmetry or relaxed-minimum deduplication in mixed search.
-* The first counts table sets coverage_seed and parent_trials (4) globally.
-  The coverage seed defaults to the placement seed (42).
-  After screening, additional candidates combine favorable relaxed prefixes
-  with single adsorbates in table order. Include count one for each species.
-  Dry runs exclude these energy-dependent trials. Set parent_trials to zero
-  to disable them.
+* Each count list is augmented with zero. The GUI also includes one.
+  Set max_mixture_species or max_molecules_per_slab to restrict the count
+  product (zero means no extra limit). The list is sampled separately per slab.
+  The mixture_seed overrides the first species' coverage_seed. For each
+  composition, sample up to mixture_attempts within the global raw cap,
+  stopping at mixture_pool_factor times the arrangement budget (default 3).
+  Selection prioritizes conformer diversity and cycles across site, anchor,
+  face and half-angstrom separation classes. This does not exhaust poses.
+  The first count table sets parent_trials (default 4). After ML screening,
+  try each species as the final addition to an eligible smaller composition,
+  translating by slab symmetries where possible. Retain intermediate counts.
+  The parent budget applies per composition across all addition orders.
+  Even compositions without independent starts can be recovered this way.
+  Check mixture_preview.csv for placement counts and reaction coefficients
+  and mixture_results.csv for evaluated, parent-derived and eligible ML counts.
+  An absent eligible state is a sampling or validation gap, not evidence of
+  instability. Check convergence with independent seeds and larger budgets.
+* Set reservoir_species to the name of another included species with an
+  independent neutral reference to reuse its chemical potential at each level.
+  Water and CHE balance residual O and H. Other elements must balance exactly.
+  The model does not determine aqueous speciation or enforce equilibrium among
+  separately defined reservoirs. Existing percentage families and protonation
+  of lattice atoms are separate competitors outside the count product.
 * In surface_state_summary.csv inspect poses_json, inherited parent poses,
   parents_json and relaxed_contacts_json. Contacts are approximate molecular
   and slab atom index pairs based on covalent radii. Detached or connectivity
@@ -682,7 +699,7 @@ Sampling and ranking
 Coverage handoff
 ~~~~~~~~~~~~~~~~
 
-Open **Surface Pourbaix** and use **Coverage and coadsorption**. Select counts
+Open **Surface Pourbaix** and use **Adsorbates and mixtures**. Select counts
 per species and review reservoirs. Keep only clean among built-in families
 when all species are supplied by the automatic search. Include intermediate
 counts for sequential parents. Single-molecule geometries are loaded from

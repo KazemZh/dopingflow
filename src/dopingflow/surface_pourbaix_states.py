@@ -453,4 +453,6 @@ def ml_reference_energy(kind: str, cfg: Mapping[str, Any], calculator: Any) -> t
     )
     if result.get("status") != "ok" or result.get("energy_eV") is None:
         return None, "calculation-failed"
+    if calc_cfg["relax"] and not result.get("converged"):
+        raise ValueError(f"{kind} reference relaxation did not converge")
     return float(result["energy_eV"]) + float(correction), "ml-calculation"

@@ -57,6 +57,16 @@ def parse_adsorbates(entries, root):
             raise ValueError(f"Invalid adsorbate name {name!r}")
         from dopingflow.molecular_search import conformers
 
+        owner = entry.get("reservoir_species")
+        if owner:
+            source = entries.get(owner)
+            if not source or owner == name or source.get("reservoir_species") or not source.get("reference_copies", 1):
+                raise ValueError(f"{name}: select an included species with its own neutral reservoir instead of {owner}")
+            reference = source.get("reference") or {
+                k: source[k] for k in ("xyz", "ensemble", "smiles", "molecule") if k in source
+            }
+            entry = dict(entry, reference=reference, activity=source.get("activity", 1.0),
+                         free_energy_correction_eV=source.get("free_energy_correction_eV", 0.0))
         for geometry in [entry] + (
             [entry["reference"]] if "reference" in entry else []
         ):
@@ -207,7 +217,10 @@ def reference_mu(name, spec, cfg, calc, level):
         path = Path(cfg["output_dir"]) / "references" / f"ads_{name}"
         if level == "ml" and cfg["compute_references"]:
             opts = dict(cfg["screen"], relax=cfg["reference_relax"])
-            energy = _evaluate(ref, [], opts, calc, path).get("energy_eV")
+            result = _evaluate(ref, [], opts, calc, path)
+            if result.get("status") != "ok" or (opts["relax"] and not result.get("converged")):
+                raise ValueError(f"{name}: isolated reference calculation failed or did not converge. Check {path}")
+            energy = result.get("energy_eV")
         elif level == "dft":
             from dopingflow.surface_pourbaix_dft import dft_energy
 

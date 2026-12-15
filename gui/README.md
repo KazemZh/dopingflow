@@ -323,14 +323,21 @@ relevant. Backend-specific model/task values are not reused across backends.
 
 ## Surface Pourbaix page
 
-Surface Pourbaix groups state settings into `coverage` (families and percentages), `placement` (faces and exposed atoms), `metal_adsorption` (H/CO starting sites and poses), and `sampling` (symmetry and arrangement limits). Add one `[surface_pourbaix.adsorbates.NAME]` table per custom species for its geometry, coverage, binding sites, and reservoir. Existing flat inputs are accepted. Saving in the GUI writes the grouped format.
+Under **Adsorbates and mixtures**, select saved species or add common coadsorbates.
+Every species in count mode participates in the same search. Enter positive counts per
+slab and optional limits on the number of species and molecules present together.
+One molecule is included by the GUI for parent generation. Zero is implicit.
+Direct placements expose binding atoms, sites, heights and orientations. For ranked
+motifs change these upstream and rerun Automatic Adsorption.
 
-
-On the **Surface Pourbaix** page, select **CO** or **mixed-H-CO** under **State families**. Use **CO starting geometries** to select `C-down`, `O-down`, or `side-on`. Side-on tries four in-plane directions. **Maximum orientation starts per site arrangement** limits the joint starts across all CO molecules in that arrangement (default 9). Site symmetry is applied before this step.
-
-Under **Surface states and adsorbate coverage**, select the built-in families and their coverage percentages. **Adsorbate placement side** selects the slab face for built-in adsorbates, H/CO, and user-defined molecules. For a custom molecule, expand **User-defined adsorbates** and enter its ASE name or XYZ path and coverage list. **Save settings** writes these choices to `[surface_pourbaix]` in the project’s `input.toml`.
-
-`gui/pages/9_Surface_Pourbaix.py` can start directly from Surface Screening/Refinement output; Surface Segregation is optional. The page also lets the user switch explicitly to segregation output, choose among final/refined/screened surface tables, set the results directory, pick exact surface IDs, and optionally run independent selected surfaces concurrently with a configurable CPU worker count. Surface-state controls use percentage coverage of all eligible O/cation sites. **Adsorbate placement side** controls the slab face used for built-in O*/OH*/H2O*, H/CO, and user-defined molecular adsorbates; **Lattice-O protonation side** independently controls H added to existing lattice oxygen and can include both slab faces. Legacy site-count caps are ignored so 100% coverage cannot silently mean only the first eight sites. Arrangements are symmetry-reduced using the actual doped/vacancy slab before applying a diversity cap. A post-relaxation validator then checks O-H/O-O connectivity and slab attachment: intact states are retained, bound reconstructions are reclassified, and detached/fragmented states are excluded by default. Results are split into **Pourbaix map**, **Structure comparison**, and **State validation / provenance** tabs. In the Pourbaix-map tab, users can interactively choose which already-calculated chemistry/coverage groups participate in the thermodynamic competition (for example, compare both 50% and 100% protonation or retain only one) without rerunning relaxations; all eligible arrangements belonging to a selected coverage are included automatically. The structure tab shows the generated state and ML-relaxed state side by side in interactive 3D viewers and prints the exact saved paths for both, plus the parent-surface and calculation-directory paths. By default its **Surface state to inspect** list is synchronized with the chemistry/coverage groups currently allowed to compete in the interactive Pourbaix map (including all eligible arrangements in those groups plus clean); an opt-in control exposes all calculated states outside the current map selection. The Pourbaix map keeps hover information compact; raw arrangement IDs remain in provenance rather than the legend. The default pH range is -1 to 3.
+For HCOOH on Pd, select HCOOH, H and OH with one of each and leave limits at zero.
+This requests three individual states, three pairs and one triple plus clean per slab,
+before placement and relaxation. H and OH use water and the computational hydrogen
+electrode (CHE). To model formate against the acid, add prepared formate and choose
+**Share reservoir with HCOOH**. Use **Dry run** to review requested versus generated
+compositions and inspect the completed ML report for missing eligible states.
+Existing percentage families and lattice protonation run separately. Disable
+duplicated legacy families when moving species into the mixture list.
 
 ## Dopant Leaching page
 
@@ -449,7 +456,7 @@ Use the shared **XC functional** dropdown in MLIP Benchmarking, DFT oxidation (a
 
 ## Molecule Preparation
 
-Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then open Automatic Adsorption. Choose a saved species and leave Saved ensemble selected to reuse all selected conformers. Run each species on the same slabs and face before setting counts in Surface Pourbaix → Coverage and coadsorption. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
+Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then open Automatic Adsorption. Choose a saved species and leave Saved ensemble selected to reuse all selected conformers. Run each species on the same slabs and face before setting counts in Surface Pourbaix → Adsorbates and mixtures. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
 
 ## Automatic Adsorption
 
