@@ -26,7 +26,7 @@ root = (
 st.session_state.molecular_root = str(root)
 path = root / "input.toml"
 st.caption(
-    "Prepare isolated molecules here. Surface Pourbaix samples their binding geometries and ranks the relaxed surface states."
+    "Save selected conformers for Automatic Adsorption. You can also use them directly in Surface Pourbaix."
 )
 if not path.exists():
     st.warning(
@@ -209,7 +209,7 @@ replace = name not in existing or st.checkbox(
     f"Replace all existing settings for {name}"
 )
 if st.button(
-    "Save species to Surface Pourbaix", disabled=not path.exists() or not replace
+    "Save selected conformers to project", disabled=not path.exists() or not replace
 ):
     try:
         if not re.fullmatch("[A-Za-z0-9][A-Za-z0-9_-]*", name) or not spec["anchors"]:
@@ -243,8 +243,9 @@ if st.button(
         with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as tmp:
             tmp.write(encoded)
         Path(tmp.name).replace(path)
+        st.session_state[f"prepared_species:{root}"] = name
         st.success(
-            f"Saved {name} with {len(chosen)} geometries. Reopen Surface Pourbaix to load the updated project."
+            f"Saved {name} with {len(chosen)} geometries. Open Automatic Adsorption to search with this ensemble."
         )
     except Exception as exc:
         st.error(str(exc))

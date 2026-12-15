@@ -32,7 +32,7 @@ def test_gui_save(tmp_path, monkeypatch):
     import toml
     from streamlit.testing.v1 import AppTest
 
-    page = Path(__file__).parents[1] / "gui/pages/9_Molecule_Preparation.py"
+    page = Path(__file__).parents[1] / "gui/pages/8_Molecule_Preparation.py"
     monkeypatch.chdir(tmp_path)
     path = tmp_path / "input.toml"
     path.write_text('[surface_pourbaix]\nplacement_side="top"\n')

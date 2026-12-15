@@ -54,17 +54,34 @@ def save():
 
 st.subheader("1. Molecule and surfaces")
 a, b = st.columns(2)
-name = a.text_input("Species name", next(iter(entries), "HCOOH"))
+prepared = [k for k, v in entries.items() if v.get("ensemble") and v.get("xyz")]
+choice = None
+if prepared:
+    recent = st.session_state.get(f"prepared_species:{root}")
+    preferred = recent if recent in prepared else prepared[0]
+    choice = a.selectbox(
+        "Prepared species",
+        [*prepared, "Enter another species"],
+        index=prepared.index(preferred),
+        key=f"adsorption_species:{root}:{preferred}",
+    )
+    if choice == "Enter another species":
+        choice = None
+name = choice or a.text_input("Species name", "" if prepared else next(iter(entries), "HCOOH"))
 saved = entries.get(name, {})
 inputs = ["SMILES", "Upload", "File path"]
-if saved.get("ensemble") and saved.get("motif_dir") and (root / saved["xyz"]).is_file():
-    inputs.insert(0, "Saved ensemble")
-mode = b.radio("Molecular input", inputs, horizontal=True)
+if name in prepared:
+    if (root / saved["xyz"]).is_file():
+        inputs.insert(0, "Saved ensemble")
+    else:
+        st.warning(f"Missing conformer file for {name}. Restore {saved['xyz']} or supply a replacement.")
+mode = b.radio("Molecular input", inputs, horizontal=True, key=f"molecular_input:{root}:{name}:{saved.get('xyz', '')}")
 data = ""
 source = "smiles"
 if mode == "Saved ensemble":
     data = saved["xyz"]
-    st.caption(f"Reusing {data}. You can compare generators with identical conformers.")
+    st.caption(f"Using all selected conformers from {data} with the saved binding settings.")
+    st.caption(f"Binding atoms {saved.get('anchors', [])} · Sites {', '.join(saved.get('site_types', ['ontop']))}")
 elif mode == "SMILES":
     data = st.text_input(
         "SMILES", saved.get("smiles", "O=CO" if name == "HCOOH" else "")
@@ -228,7 +245,7 @@ with st.expander("Advanced search settings"):
     if effort == "Exhaustive":
         options["grid_heights"] = st.text_input(
             "Starting heights (Å)",
-            ", ".join(map(str, saved.get("heights_A", [1.6, 1.95, 2.3]))),
+            ", ".join(map(str, saved.get("heights_A", [saved["height_A"]] if "height_A" in saved else [1.6, 1.95, 2.3]))),
         )
         if engine == "native":
             options["grid_tilts"] = st.text_input(
@@ -268,12 +285,12 @@ overwrite = (
 a, b = st.columns(2)
 preview = a.button(
     "Preview and save search",
-    disabled=bool(missing) or not targets or not data or not overwrite,
+    disabled=bool(missing) or not name.strip() or not targets or not data or not overwrite,
 )
 launch = b.button(
     "Run automatic adsorption search",
     type="primary",
-    disabled=bool(missing) or not targets or not data or not overwrite,
+    disabled=bool(missing) or not name.strip() or not targets or not data or not overwrite,
 )
 if preview or launch:
     try:
@@ -282,6 +299,11 @@ if preview or launch:
         )
         if mode == "Saved ensemble":
             spec = dict(saved, **options)
+            # Only promote a manual ensemble when its search is requested.
+            if not spec.get("motif_dir"):
+                spec["motif_dir"] = (
+                    Path("molecular_conformers") / name / Path(data).stem / "motifs"
+                ).as_posix()
         else:
             spec = automatic_entry(root, name, source, data, method, **options)
         for field, key in [
@@ -323,9 +345,9 @@ if preview or launch:
         bar.empty()
         st.dataframe(reports)
         st.success(
-            "Search saved. Run adsorption-search before coverage."
+            "Preview saved. Click Run automatic adsorption search before setting coverage."
             if preview
-            else "Search complete. Selected motifs are available to Surface Pourbaix."
+            else "Search complete. Repeat for other species, then open Surface Pourbaix → Coverage and coadsorption."
         )
     except Exception as exc:
         st.error(str(exc))

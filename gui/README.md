@@ -304,7 +304,7 @@ kept by default.
 
 ## Surface Segregation MC page
 
-`gui/pages/8_Surface_Segregation.py` is the finite-temperature segregation interface.
+`gui/pages/7_Surface_Segregation.py` is the finite-temperature segregation interface.
 It reads the natural surface tables, lets the user check exact terminations, and runs
 fixed-composition host↔dopant Metropolis swaps with the selected MLFF.
 
@@ -370,7 +370,9 @@ gui/
 │   ├── 5_Oxidation_States.py
 │   ├── 6_Electronic_Conductivity.py
 │   ├── 7_Surface_Screening.py
-│   ├── 8_Surface_Segregation.py
+│   ├── 7_Surface_Segregation.py
+│   ├── 8_Molecule_Preparation.py
+│   ├── 9_Automatic_Adsorption.py
 │   ├── 9_Surface_Pourbaix.py
 │   └── 10_Dopant_Leaching.py
 ├── io_project.py
@@ -447,7 +449,7 @@ Use the shared **XC functional** dropdown in MLIP Benchmarking, DFT oxidation (a
 
 ## Molecule Preparation
 
-Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then reopen Surface Pourbaix. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
+Install `pip install -e ".[molecular]"` in the GUI environment. Open Molecule Preparation, select the project root, prepare and save each species, then open Automatic Adsorption. Choose a saved species and leave Saved ensemble selected to reuse all selected conformers. Run each species on the same slabs and face before setting counts in Surface Pourbaix → Coverage and coadsorption. Copy the generated molecular_conformers folder with input.toml when moving projects. See the [method guide](../docs/source/methods/surface_pourbaix.rst).
 
 ## Automatic Adsorption
 

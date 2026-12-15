@@ -500,7 +500,7 @@ Keep a copy if comments matter.
    O0 and O2 individually and together. Set molecule counts, sites,
    heights and angles. For formate choose neutral formic acid as the
    reference. For atomic H choose water and CHE only.
-5. Save each species, then reopen **Surface Pourbaix**. Review built-in
+5. Save each species. Open **Automatic Adsorption** to rank placements or go directly to **Surface Pourbaix** for manual sampling. Review built-in
    families, slab, sampling budgets, calculator and reservoirs. Run a
    dry run before relaxation. The advanced editor remains available.
 
@@ -519,8 +519,12 @@ to select an external placement generator.
 Automatic adsorption search
 ---------------------------
 
-Start on **Automatic Adsorption** for a new molecule. The older Molecule
-Preparation page remains available for manual control. Install the molecular
+Select a species under **Prepared species** in **Automatic Adsorption**.
+**Saved ensemble** reuses the selected XYZ frames and binding settings from
+**Molecule Preparation**. Preview or run each species on the same slabs and
+face. Complete the searches before opening **Surface Pourbaix** to combine
+species. To start directly from SMILES or a file, choose **Enter another
+species** if prepared species are listed. Install the molecular
 extra in the environment running the GUI. Open the project that contains your
 previously generated Pd surfaces. Leave the optional slab-path box blank to
 discover the saved surface results, then select the Pd surface IDs to search.

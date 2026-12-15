@@ -49,8 +49,8 @@ project_root = Path(
     st.sidebar.text_input("Project root", value=st.session_state.get("molecular_root",str(Path.cwd())), key="surface_pourbaix_project_root")
 ).expanduser().resolve()
 st.session_state.molecular_root = str(project_root)
-st.page_link("pages/9_Automatic_Adsorption.py",label="Run automatic adsorption search")
-st.page_link("pages/9_Molecule_Preparation.py",label="Manual molecule preparation and binding overrides")
+st.page_link("pages/8_Molecule_Preparation.py", label="Prepare molecular conformers")
+st.page_link("pages/9_Automatic_Adsorption.py", label="Run automatic adsorption search")
 config_path = project_root / "input.toml"
 if not config_path.exists():
     st.error(f"No input.toml found at {config_path}")
@@ -769,7 +769,7 @@ with st.expander("Configuration & run controls", expanded=True):
     automatic = {k:v for k,v in adsorbates.items() if v.get("motif_dir") or v.get("automatic")}
     if automatic:
         st.subheader("Coverage and coadsorption")
-        st.caption("Single-molecule minima are read from Automatic Adsorption and screened again with the current calculator. Higher counts add independent placements and combinations of relaxed parents.")
+        st.caption("Choose counts for each species. Each can also be absent, so the search includes individual species and mixtures. Run Automatic Adsorption on the same slabs and face for each automatic species first.")
         combinations_count=1
         for name,spec in automatic.items():
             spec.setdefault("counts",[1])
