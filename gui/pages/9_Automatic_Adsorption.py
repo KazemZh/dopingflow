@@ -111,7 +111,7 @@ try:
         options=[t.surface_id for t in available_targets],
         default=defaults,
         help="Choose the previously generated Pd surfaces to include. This saves exact surface IDs in input.toml.",
-        key="automatic_adsorption_surfaces",
+        key=f"automatic_adsorption_surfaces:{root}",
     )
     section["surface_include"] = selected_surface_ids
     cfg = parse_surface_pourbaix_config(raw, root)
