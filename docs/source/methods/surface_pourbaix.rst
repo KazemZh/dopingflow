@@ -528,8 +528,12 @@ species** if prepared species are listed. Install the molecular
 extra in the environment running the GUI. Open the project that contains your
 previously generated Pd surfaces. Leave the optional slab-path box blank to
 discover the saved surface results, then select the Pd surface IDs to search.
-Verify the displayed calculator and exposed face. Save changes to those
-settings in Surface Pourbaix first.
+Check the exposed face. In **ML calculator for relaxation**, select the
+backend, model, task or head, device and relaxation settings. Previewing
+or running saves these settings for **Surface Pourbaix**. Both pages edit
+the same calculator. Until one is saved, the initial values come from
+enabled surface refinement, otherwise surface screening, with MACE MH-1
+as the fallback. Changing the placement generator does not select a model.
 
 Enter a species name and SMILES, upload XYZ/MOL/SDF, or provide a file path.
 For formic acid use O=CO. Choose a generator and effort and optionally try H dissociation.

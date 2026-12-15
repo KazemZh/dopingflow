@@ -6,6 +6,7 @@ import json
 import pandas as pd
 import streamlit as st
 import toml
+from surface_calculator import screening_inputs
 from dopingflow.automatic_adsorption import (
     automatic_entry,
     run,
@@ -107,38 +108,7 @@ if "placement_side" not in section.get("placement", {}):
 if "state_families" not in section.get("coverage", {}):
     section.setdefault("state_families", ["clean"])
 section["enabled"] = True
-section.setdefault("screen", {})["relax"] = True
-try:
-    cfg = parse_surface_pourbaix_config(raw, root)
-    targets = discover_surface_pourbaix_targets(cfg)
-    # Show the available surfaces even when a previous run saved a filter.
-    # The selected IDs are persisted below as exact surface_include entries.
-    available_raw = dict(raw)
-    available_section = dict(section)
-    available_section["surface_include"] = []
-    available_raw["surface_pourbaix"] = available_section
-    available_cfg = parse_surface_pourbaix_config(available_raw, root)
-    available_targets = discover_surface_pourbaix_targets(available_cfg)
-    screen = cfg["screen"]
-    defaults = [t.surface_id for t in targets]
-    if not cfg["surface_include"]:
-        defaults = [t.surface_id for t in available_targets]
-    selected_surface_ids = st.multiselect(
-        "Surfaces to search",
-        options=[t.surface_id for t in available_targets],
-        default=defaults,
-        help="Choose the previously generated Pd surfaces to include. This saves exact surface IDs in input.toml.",
-        key=f"automatic_adsorption_surfaces:{root}",
-    )
-    section["surface_include"] = selected_surface_ids
-    cfg = parse_surface_pourbaix_config(raw, root)
-    targets = discover_surface_pourbaix_targets(cfg)
-    st.caption(
-        f"Using {screen['backend']} / {screen['model']} / {screen['task']} on {screen['device']}. Face selection is {cfg['placement_side']}. Change these in Surface Pourbaix if needed."
-    )
-except Exception as exc:
-    targets = []
-    st.warning(str(exc))
+surface_controls = st.container()
 st.subheader("2. Search")
 engine = st.radio(
     "Generate starting structures with",
@@ -275,6 +245,43 @@ with st.expander("Advanced search settings"):
     st.caption(
         "For single atoms or externally optimized conformers use Keep coordinates. For manual anchors use Molecule Preparation."
     )
+st.subheader("3. ML calculator for relaxation")
+st.caption(
+    "The generator chooses starting positions. This calculator relaxes and ranks them. "
+    "Preview or run to save these settings for Surface Pourbaix."
+)
+section["screen"] = screening_inputs(raw, "adsorption", root)
+# Show the slab picker above the search, but parse only after applying calculator edits.
+with surface_controls:
+    try:
+        cfg = parse_surface_pourbaix_config(raw, root)
+        targets = discover_surface_pourbaix_targets(cfg)
+        # Show the available surfaces even when a previous run saved a filter.
+        # The selected IDs are persisted below as exact surface_include entries.
+        available_raw = dict(raw)
+        available_section = dict(section)
+        available_section["surface_include"] = []
+        available_raw["surface_pourbaix"] = available_section
+        available_cfg = parse_surface_pourbaix_config(available_raw, root)
+        available_targets = discover_surface_pourbaix_targets(available_cfg)
+        defaults = [t.surface_id for t in targets]
+        if not cfg["surface_include"]:
+            defaults = [t.surface_id for t in available_targets]
+        selected_surface_ids = st.multiselect(
+            "Surfaces to search",
+            options=[t.surface_id for t in available_targets],
+            default=defaults,
+            help="Choose the previously generated Pd surfaces to include. This saves exact surface IDs in input.toml.",
+            key=f"automatic_adsorption_surfaces:{root}",
+        )
+        section["surface_include"] = selected_surface_ids
+        cfg = parse_surface_pourbaix_config(raw, root)
+        targets = discover_surface_pourbaix_targets(cfg)
+        st.caption(f"Selected face: {cfg['placement_side']}. Change the face in Surface Pourbaix.")
+    except Exception as exc:
+        targets = []
+        st.warning(str(exc))
+
 overwrite = (
     mode == "Saved ensemble"
     or name not in entries
@@ -351,7 +358,7 @@ if preview or launch:
         )
     except Exception as exc:
         st.error(str(exc))
-st.subheader("3. Ranked relaxed structures")
+st.subheader("4. Ranked relaxed structures")
 
 from dopingflow.surface_pourbaix_sampling import resolve_placement_side
 from pymatgen.core import Structure
@@ -369,6 +376,17 @@ for species, spec in (cfg["adsorbates"] if targets else {}).items():
         table = pd.read_csv(folder / "ranking.csv")
         if "best_so_far_eV" in table:
             details = json.loads((folder / "settings.json").read_text())
+            previous_calc = details.get("calculator", {})
+            if previous_calc and any(
+                previous_calc.get(k) != cfg["screen"].get(k)
+                for k in ("backend", "model", "task", "optimizer", "fmax", "max_steps")
+            ):
+                st.warning(
+                    f"These results used {previous_calc.get('backend')} / "
+                    f"{previous_calc.get('model')} with different calculator or relaxation "
+                    "settings. Run the search again to update the ranking."
+                )
+                continue
             st.caption(
                 f"{GENERATORS[details['placement']['generator']]} · {len(table)} trials · {details['stop_reason']}"
             )
