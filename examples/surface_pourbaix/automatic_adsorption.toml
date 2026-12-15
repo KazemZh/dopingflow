@@ -1,5 +1,5 @@
 # Merge this section into the existing Pd project input.toml. Keep its [surface]
-# settings so DopingFlow can find the already generated Pd slabs in 08_surfaces.
+# settings so DopingFlow can find the already generated Pd surface results.
 [surface_pourbaix]
 enabled = true
 source_mode = "surface"
